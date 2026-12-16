@@ -7,7 +7,11 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const cache = require('../src/shared/cache.js');
 const localAI = require('../src/shared/local-ai.js');
-import { translateWithGoogle, translateWithOpenAI } from '../src/background/service-worker.js';
+import {
+  translateWithGoogle,
+  translateWithOpenAI,
+  translateImageWithVision
+} from '../src/background/service-worker.js';
 
 describe('Cache & Local AI', () => {
   beforeEach(() => {
@@ -66,6 +70,36 @@ describe('Background Translation Engines', () => {
     expect(res.usedEngine).toBe('openai');
     vi.unstubAllGlobals();
   });
+
+  it('fetches image and sends Vision multimodal payload', async () => {
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        headers: { get: () => 'image/png' },
+        arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          choices: [{ message: { content: '1. 销售漏斗阶段\n2. 评论“SALES”获取资料' } }]
+        })
+      });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const res = await translateImageWithVision(
+      'https://media.licdn.com/dms/image/v2/demo.png',
+      'zh-CN',
+      {
+        openaiBaseUrl: 'https://api.openai.com/v1',
+        openaiApiKey: 'test-key',
+        openaiModel: 'gpt-4o-mini'
+      }
+    );
+    expect(res.usedEngine).toBe('vision-llm');
+    expect(res.translatedText).toContain('销售漏斗');
+    vi.unstubAllGlobals();
+  });
 });
 
 describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
@@ -109,6 +143,21 @@ describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
     expect(
       dom.window.document.querySelector('.msg-s-event-listitem__body').dataset.ltChatAttached
     ).toBe('1');
+  });
+
+  it('attaches image translate button only to large content images, skipping avatars', () => {
+    const dom = new JSDOM(`
+      <main>
+        <div><img src="https://media.licdn.com/dms/image/v2/profile-displayphoto-shrink_100_100/avatar.jpg" width="48" height="48" /></div>
+        <div><img src="https://media.licdn.com/dms/image/v2/D5622AQF/feedshare-shrink_800/post.jpg" width="600" height="400" /></div>
+      </main>
+    `);
+    globalThis.document = dom.window.document;
+    const linkedin = require('../src/content/linkedin.js');
+    linkedin.setSettingsForTest({ enabled: true });
+    linkedin.scanLinkedInDom(dom.window.document);
+
+    expect(dom.window.document.querySelectorAll('.lt-img-btn').length).toBe(1);
   });
 
   it('enforces no CSS gap and 30px compact control height in popup.css', () => {

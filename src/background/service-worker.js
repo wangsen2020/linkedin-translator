@@ -91,9 +91,100 @@ export async function translateWithOpenAI(text, targetLang, settings) {
   };
 }
 
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Fetch an image in background (bypassing page CORS) and translate it via Vision LLM.
+ */
+export async function translateImageWithVision(imageUrl, targetLang, settings) {
+  const baseUrl = String(settings.openaiBaseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const apiKey = String(settings.openaiApiKey || '').trim();
+  const model = String(settings.openaiModel || 'gpt-4o-mini').trim();
+
+  if (!apiKey && !baseUrl.includes('localhost') && !baseUrl.includes('127.0.0.1')) {
+    throw new Error('请先在插件弹窗填写支持视觉的 AI API Key（如 gpt-4o-mini / gemini-2.5-flash）');
+  }
+
+  const imgRes = await fetchWithTimeout(imageUrl);
+  if (!imgRes.ok) {
+    throw new Error(`图片读取失败 HTTP ${imgRes.status}`);
+  }
+  const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+  const buf = await imgRes.arrayBuffer();
+  const dataUrl = `data:${contentType};base64,${arrayBufferToBase64(buf)}`;
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  const prompt =
+    `请识别这张领英图片中的所有文字与图表要点，并自然准确地翻译成 ${targetLang}。` +
+    '按清晰的分点或结构化格式输出，仅返回译文内容，不要多余寒暄。';
+
+  const res = await fetchWithTimeout(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model,
+      temperature: 0.2,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: dataUrl } }
+          ]
+        }
+      ]
+    })
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Vision HTTP ${res.status}: ${errText.slice(0, 120)}`);
+  }
+
+  const data = await res.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) {
+    throw new Error('Empty Vision translation response');
+  }
+
+  return {
+    translatedText: content.trim(),
+    usedEngine: 'vision-llm'
+  };
+}
+
 if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (!message || message.type !== 'TRANSLATE_TEXT') {
+    if (!message) return false;
+
+    if (message.type === 'TRANSLATE_IMAGE') {
+      (async () => {
+        const { imageUrl, targetLang, settings } = message.payload || {};
+        if (!imageUrl) {
+          sendResponse({ ok: false, error: 'Missing imageUrl' });
+          return;
+        }
+        const result = await translateImageWithVision(imageUrl, targetLang || 'zh-CN', settings || {});
+        sendResponse({ ok: true, result });
+      })().catch((err) => {
+        sendResponse({ ok: false, error: err?.message || 'Image translation failed' });
+      });
+      return true;
+    }
+
+    if (message.type !== 'TRANSLATE_TEXT') {
       return false;
     }
 

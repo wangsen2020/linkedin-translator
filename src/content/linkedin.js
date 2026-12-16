@@ -489,6 +489,113 @@
     }
   }
 
+  function isTranslatableContentImage(img) {
+    if (!img || !img.src) return false;
+    if (img.src.startsWith('data:') || img.src.startsWith('blob:')) return false;
+    const src = img.src;
+    if (
+      src.includes('profile-displayphoto') ||
+      src.includes('company-logo') ||
+      src.includes('static.licdn.com/aero-v1/sc/h/')
+    ) {
+      return false;
+    }
+    const w = img.naturalWidth || img.width || 0;
+    const h = img.naturalHeight || img.height || 0;
+    if (w > 0 && w < 160) return false;
+    if (h > 0 && h < 120) return false;
+    return src.includes('media.licdn.com/dms/image') || (w >= 160 && h >= 120);
+  }
+
+  async function handleImageTranslateClick(img, btn, anchor) {
+    const existing = anchor.nextElementSibling;
+    if (
+      existing &&
+      existing.classList.contains('lt-img-result-box') &&
+      !existing.classList.contains('lt-result-error')
+    ) {
+      const hidden = existing.style.display === 'none';
+      existing.style.display = hidden ? 'block' : 'none';
+      btn.textContent = hidden ? '收起译图' : '译图';
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = '识图中...';
+
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+        throw new Error('Extension runtime unavailable');
+      }
+      const response = await chrome.runtime.sendMessage({
+        type: 'TRANSLATE_IMAGE',
+        payload: {
+          imageUrl: img.src,
+          targetLang: currentSettings.targetLang,
+          settings: currentSettings
+        }
+      });
+      if (!response || !response.ok) {
+        throw new Error(response?.error || '图片翻译失败');
+      }
+
+      let box = anchor.nextElementSibling;
+      if (!box || !box.classList.contains('lt-img-result-box')) {
+        box = document.createElement('div');
+        box.className = 'lt-img-result-box';
+        anchor.insertAdjacentElement('afterend', box);
+      }
+      box.classList.remove('lt-result-error');
+      box.innerHTML = '';
+      const textEl = document.createElement('div');
+      textEl.textContent = response.result.translatedText;
+      const metaEl = document.createElement('div');
+      metaEl.className = 'lt-result-meta';
+      metaEl.textContent = 'Vision AI 识图翻译';
+      box.appendChild(textEl);
+      box.appendChild(metaEl);
+      box.style.display = 'block';
+      btn.textContent = '收起译图';
+    } catch (err) {
+      let box = anchor.nextElementSibling;
+      if (!box || !box.classList.contains('lt-img-result-box')) {
+        box = document.createElement('div');
+        box.className = 'lt-img-result-box lt-result-error';
+        anchor.insertAdjacentElement('afterend', box);
+      } else {
+        box.classList.add('lt-result-error');
+      }
+      box.textContent = err.message || '图片翻译失败';
+      box.style.display = 'block';
+      btn.textContent = '译图';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function attachImageTranslator(img) {
+    if (!img || img.dataset.ltImgAttached === '1') return;
+    if (!isTranslatableContentImage(img)) return;
+    const anchor = img.parentElement;
+    if (!anchor || anchor.querySelector('.lt-img-btn')) return;
+
+    img.dataset.ltImgAttached = '1';
+    anchor.classList.add('lt-img-anchor');
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lt-img-btn';
+    btn.textContent = '译图';
+    btn.title = '识别并翻译图片中的文字与图表';
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      handleImageTranslateClick(img, btn, anchor);
+    });
+
+    anchor.appendChild(btn);
+  }
+
   function scanLinkedInDom(rootNode = document) {
     if (!currentSettings.enabled) return;
 
@@ -503,6 +610,10 @@
 
     rootNode.querySelectorAll(COMPOSER_SELECTOR).forEach((editor) => {
       attachComposerButton(editor);
+    });
+
+    rootNode.querySelectorAll('main img, [role="dialog"] img').forEach((img) => {
+      attachImageTranslator(img);
     });
   }
 
@@ -578,10 +689,12 @@
     isMeaningfulText,
     isLikelyTargetLanguage,
     isSameLanguageCode,
+    isTranslatableContentImage,
     extractCleanText,
     translateTextPipeline,
     attachTranslatorToContainer,
     attachComposerButton,
+    attachImageTranslator,
     scanLinkedInDom,
     replaceComposerContent,
     setSettingsForTest(next) {

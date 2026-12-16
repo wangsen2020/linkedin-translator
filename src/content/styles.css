@@ -122,6 +122,54 @@
   background: #004182;
 }
 
+.lt-img-anchor {
+  position: relative;
+}
+
+.lt-img-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid rgba(10, 102, 194, 0.45);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #0a66c2;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+}
+
+.lt-img-btn:hover:not(:disabled) {
+  background: #0a66c2;
+  color: #ffffff;
+}
+
+.lt-img-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.lt-img-result-box {
+  margin: 6px 0 8px 0;
+  padding: 10px 12px;
+  border-left: 3px solid #0a66c2;
+  border-radius: 4px;
+  background: rgba(10, 102, 194, 0.05);
+  color: #1d2226;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+
 .lt-chat-translation {
   margin-top: 4px;
   padding: 6px 8px;
