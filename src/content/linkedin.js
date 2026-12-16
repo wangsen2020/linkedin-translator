@@ -592,6 +592,83 @@
   let floatingImgPopover = null;
   let activeHoverImg = null;
   let hideImgBtnTimer = null;
+  const imgOverlayMap = new WeakMap();
+  const activeOverlayImgs = new Set();
+
+  function positionOverlayForImg(img) {
+    const layer = imgOverlayMap.get(img);
+    if (!layer) return;
+    if (!img.isConnected || layer.dataset.hidden === '1') {
+      layer.style.display = 'none';
+      return;
+    }
+    const r = img.getBoundingClientRect();
+    const vh = window.innerHeight || 800;
+    if (r.width === 0 || r.height === 0 || r.bottom < 0 || r.top > vh) {
+      layer.style.display = 'none';
+      return;
+    }
+    layer.style.display = 'block';
+    layer.style.left = `${Math.round(r.left)}px`;
+    layer.style.top = `${Math.round(r.top)}px`;
+    layer.style.width = `${Math.round(r.width)}px`;
+    layer.style.height = `${Math.round(r.height)}px`;
+
+    const natW = Number(layer.dataset.natW) || r.width;
+    const natH = Number(layer.dataset.natH) || r.height;
+    const scaleX = r.width / natW;
+    const scaleY = r.height / natH;
+
+    layer.querySelectorAll('.lt-img-patch').forEach((patch) => {
+      const x0 = Number(patch.dataset.x0) * scaleX;
+      const y0 = Number(patch.dataset.y0) * scaleY;
+      const w = Math.max(24, (Number(patch.dataset.x1) - Number(patch.dataset.x0)) * scaleX);
+      const h = Math.max(18, (Number(patch.dataset.y1) - Number(patch.dataset.y0)) * scaleY);
+      patch.style.left = `${Math.round(x0)}px`;
+      patch.style.top = `${Math.round(y0)}px`;
+      patch.style.width = `${Math.round(w)}px`;
+      patch.style.minHeight = `${Math.round(h)}px`;
+      patch.style.maxHeight = `${Math.round(Math.max(h * 1.4, h + 14))}px`;
+      const estLines = Math.max(1, Math.ceil((patch.textContent.length * 12) / Math.max(w, 40)));
+      const fontSize = Math.max(10, Math.min(20, Math.round((h / estLines) * 0.68)));
+      patch.style.fontSize = `${fontSize}px`;
+    });
+  }
+
+  function positionAllOverlays() {
+    positionFloatingImgBtn();
+    activeOverlayImgs.forEach((img) => positionOverlayForImg(img));
+  }
+
+  function renderInPlaceImageOverlay(img, data) {
+    let layer = imgOverlayMap.get(img);
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.className = 'lt-img-overlay-layer';
+      document.body.appendChild(layer);
+      imgOverlayMap.set(img, layer);
+      activeOverlayImgs.add(img);
+    }
+
+    layer.dataset.natW = String(data.imageWidth || img.naturalWidth || 1);
+    layer.dataset.natH = String(data.imageHeight || img.naturalHeight || 1);
+    layer.dataset.hidden = '0';
+    layer.innerHTML = '';
+
+    (data.regions || []).forEach((region) => {
+      if (!region.translatedText || !region.bbox) return;
+      const patch = document.createElement('div');
+      patch.className = 'lt-img-patch';
+      patch.dataset.x0 = String(region.bbox.x0);
+      patch.dataset.y0 = String(region.bbox.y0);
+      patch.dataset.x1 = String(region.bbox.x1);
+      patch.dataset.y1 = String(region.bbox.y1);
+      patch.textContent = region.translatedText;
+      layer.appendChild(patch);
+    });
+
+    positionOverlayForImg(img);
+  }
 
   function positionFloatingImgBtn() {
     if (!floatingImgBtn || floatingImgBtn.style.display === 'none') return;
@@ -638,8 +715,8 @@
       });
       document.body.appendChild(floatingImgBtn);
 
-      window.addEventListener('scroll', positionFloatingImgBtn, { passive: true, capture: true });
-      window.addEventListener('resize', positionFloatingImgBtn, { passive: true });
+      window.addEventListener('scroll', positionAllOverlays, { passive: true, capture: true });
+      window.addEventListener('resize', positionAllOverlays, { passive: true });
     }
 
     if (!floatingImgPopover) {
@@ -702,13 +779,22 @@
     const ui = ensureImageFloatingUI();
     if (!ui) return;
     const btn = ui.floatingImgBtn;
+
+    const existingLayer = imgOverlayMap.get(img);
+    if (existingLayer) {
+      const nextHidden = existingLayer.dataset.hidden !== '1';
+      existingLayer.dataset.hidden = nextHidden ? '1' : '0';
+      positionOverlayForImg(img);
+      btn.textContent = nextHidden ? '译图' : '原图';
+      return;
+    }
+
     const rect = btn.getBoundingClientRect();
     const posX = clientX || rect.left;
     const posY = clientY || rect.bottom;
 
     btn.disabled = true;
     btn.textContent = '识图中...';
-    showImagePopover(posX, posY, '图片翻译', '正在本地 OCR 识图并翻译...');
 
     try {
       if (typeof chrome === 'undefined' || !chrome.runtime?.id || !chrome.runtime?.sendMessage) {
@@ -725,14 +811,19 @@
       if (!response || !response.ok) {
         throw new Error(response?.error || '图片翻译失败');
       }
-      const engineTitle =
-        response.result.usedEngine === 'local-ocr' ? '本地 OCR 识图翻译' : 'Vision AI 识图翻译';
-      showImagePopover(posX, posY, engineTitle, response.result.translatedText, false);
+
+      if (response.result.usedEngine === 'local-ocr-overlay' && Array.isArray(response.result.regions)) {
+        renderInPlaceImageOverlay(img, response.result);
+        btn.textContent = '原图';
+      } else {
+        showImagePopover(posX, posY, 'Vision AI 识图翻译', response.result.translatedText, false);
+        btn.textContent = '译图';
+      }
     } catch (err) {
       showImagePopover(posX, posY, '识图失败', err.message || '图片翻译失败', true);
+      btn.textContent = '译图';
     } finally {
       btn.disabled = false;
-      btn.textContent = '译图';
     }
   }
 
@@ -746,6 +837,9 @@
       const ui = ensureImageFloatingUI();
       if (!ui) return;
       activeHoverImg = img;
+      const existingLayer = imgOverlayMap.get(img);
+      ui.floatingImgBtn.textContent =
+        existingLayer && existingLayer.dataset.hidden !== '1' ? '原图' : '译图';
       ui.floatingImgBtn.style.display = 'inline-flex';
       positionFloatingImgBtn();
     });

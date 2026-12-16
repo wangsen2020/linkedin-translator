@@ -249,3 +249,27 @@
   border-left-color: #cc1016;
   color: #cc1016;
 }
+
+.lt-img-overlay-layer {
+  position: fixed;
+  z-index: 2147483635;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.lt-img-patch {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.93);
+  color: #111827;
+  font-weight: 600;
+  line-height: 1.25;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+  word-break: break-word;
+}
+

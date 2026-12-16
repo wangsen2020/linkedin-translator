@@ -129,7 +129,7 @@ async function ensureOffscreenDocument() {
 }
 
 /**
- * Extract text locally via Tesseract.js in offscreen document, then translate text.
+ * Extract text regions locally via Tesseract.js in offscreen document, then batch-translate.
  */
 export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}) {
   const dataUrl = await fetchImageAsDataUrl(imageUrl);
@@ -138,19 +138,39 @@ export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}
     type: 'OCR_IMAGE',
     payload: { dataUrl }
   });
-  if (!ocrRes || !ocrRes.ok || !ocrRes.text) {
-    throw new Error(ocrRes?.error || '本地 OCR 未识别到文字');
+  if (!ocrRes || !ocrRes.ok || !Array.isArray(ocrRes.regions) || ocrRes.regions.length === 0) {
+    throw new Error(ocrRes?.error || '本地 OCR 未识别到清晰文字');
   }
 
-  const translated =
-    settings.engine === 'openai' && settings.openaiApiKey
-      ? await translateWithOpenAI(ocrRes.text, targetLang, settings)
-      : await translateWithGoogle(ocrRes.text, targetLang);
+  const useOpenAI = settings.engine === 'openai' && Boolean(settings.openaiApiKey);
+  const translateFn = (txt) =>
+    useOpenAI ? translateWithOpenAI(txt, targetLang, settings) : translateWithGoogle(txt, targetLang);
+
+  const joined = ocrRes.regions.map((r) => r.text).join('\n');
+  const batchRes = await translateFn(joined);
+  const splitLines = String(batchRes.translatedText || '').split('\n');
+
+  let translatedRegions;
+  if (splitLines.length === ocrRes.regions.length) {
+    translatedRegions = ocrRes.regions.map((r, i) => ({
+      ...r,
+      translatedText: splitLines[i].trim()
+    }));
+  } else {
+    translatedRegions = await Promise.all(
+      ocrRes.regions.map(async (r) => {
+        const res = await translateFn(r.text);
+        return { ...r, translatedText: res.translatedText };
+      })
+    );
+  }
 
   return {
-    translatedText: translated.translatedText,
-    ocrText: ocrRes.text,
-    usedEngine: 'local-ocr'
+    usedEngine: 'local-ocr-overlay',
+    imageWidth: ocrRes.imageWidth,
+    imageHeight: ocrRes.imageHeight,
+    regions: translatedRegions,
+    translatedText: translatedRegions.map((r) => r.translatedText).join('\n')
   };
 }
 

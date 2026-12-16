@@ -119,7 +119,12 @@ describe('Background Translation Engines', () => {
       runtime: {
         getURL: (p) => `chrome-extension://test/${p}`,
         getContexts: vi.fn().mockResolvedValue([{ documentUrl: 'chrome-extension://test/src/offscreen/offscreen.html' }]),
-        sendMessage: vi.fn().mockResolvedValue({ ok: true, text: 'PwC and Guidewire' })
+        sendMessage: vi.fn().mockResolvedValue({
+          ok: true,
+          imageWidth: 800,
+          imageHeight: 600,
+          regions: [{ text: 'PwC and Guidewire', bbox: { x0: 40, y0: 100, x1: 420, y1: 160 } }]
+        })
       },
       offscreen: { createDocument: vi.fn() }
     });
@@ -129,9 +134,10 @@ describe('Background Translation Engines', () => {
       'zh-CN',
       { engine: 'auto' }
     );
-    expect(res.usedEngine).toBe('local-ocr');
-    expect(res.ocrText).toBe('PwC and Guidewire');
-    expect(res.translatedText).toBe('普华永道与 Guidewire');
+    expect(res.usedEngine).toBe('local-ocr-overlay');
+    expect(res.imageWidth).toBe(800);
+    expect(res.regions[0].translatedText).toBe('普华永道与 Guidewire');
+    expect(res.regions[0].bbox).toEqual({ x0: 40, y0: 100, x1: 420, y1: 160 });
     vi.unstubAllGlobals();
   });
 });
