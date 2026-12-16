@@ -593,6 +593,23 @@
   let activeHoverImg = null;
   let hideImgBtnTimer = null;
 
+  function positionFloatingImgBtn() {
+    if (!floatingImgBtn || floatingImgBtn.style.display === 'none') return;
+    if (!activeHoverImg || !activeHoverImg.isConnected) {
+      floatingImgBtn.style.display = 'none';
+      return;
+    }
+    const r = activeHoverImg.getBoundingClientRect();
+    const vh = window.innerHeight || 800;
+    if (r.width === 0 || r.height === 0 || r.bottom < 36 || r.top > vh - 36) {
+      floatingImgBtn.style.display = 'none';
+      return;
+    }
+    const top = Math.max(8, Math.min(r.top + 8, r.bottom - 32));
+    floatingImgBtn.style.left = `${Math.round(Math.max(8, r.right - 56))}px`;
+    floatingImgBtn.style.top = `${Math.round(top)}px`;
+  }
+
   function ensureImageFloatingUI() {
     if (!document.body) return null;
     if (!floatingImgBtn) {
@@ -620,6 +637,9 @@
         }
       });
       document.body.appendChild(floatingImgBtn);
+
+      window.addEventListener('scroll', positionFloatingImgBtn, { passive: true, capture: true });
+      window.addEventListener('resize', positionFloatingImgBtn, { passive: true });
     }
 
     if (!floatingImgPopover) {
@@ -726,10 +746,8 @@
       const ui = ensureImageFloatingUI();
       if (!ui) return;
       activeHoverImg = img;
-      const r = img.getBoundingClientRect();
-      ui.floatingImgBtn.style.left = `${Math.round(Math.max(8, r.right - 56))}px`;
-      ui.floatingImgBtn.style.top = `${Math.round(Math.max(8, r.top + 8))}px`;
       ui.floatingImgBtn.style.display = 'inline-flex';
+      positionFloatingImgBtn();
     });
 
     img.addEventListener('mouseleave', () => {
