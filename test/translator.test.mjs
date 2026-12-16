@@ -15,13 +15,15 @@ import {
 } from '../src/background/service-worker.js';
 import {
   wrapText,
+  balanceWrapLines,
   fitTextInBox,
   splitLineByGaps,
   computeOcrScale,
   scaleBlocks,
   filterNoiseWords,
   computeMatchedFontSize,
-  normalizePaddleOcrRegions
+  normalizePaddleOcrRegions,
+  inferRegionAlignments
 } from '../src/offscreen/text-layout.js';
 
 describe('Cache & Local AI', () => {
@@ -328,6 +330,50 @@ describe('Offscreen Text Layout', () => {
     expect(res[0].confidence).toBeCloseTo(96, 1);
     expect(res[0].bbox).toEqual({ x0: 40, y0: 50, x1: 340, y1: 120 });
     expect(res[0].medianWordHeight).toBe(70);
+  });
+
+  it('infers center, right, left, and chart-column alignments accurately', () => {
+    const regions = inferRegionAlignments(
+      [
+        // Single centered headline at imgW=800 (cx=400)
+        { bbox: { x0: 300, y0: 30, x1: 500, y1: 70 } },
+        // Left-aligned 2-line stack (x0=40 constant)
+        { bbox: { x0: 40, y0: 140, x1: 240, y1: 170 } },
+        { bbox: { x0: 40, y0: 180, x1: 180, y1: 210 } },
+        // Centered 2-line stack (cx=600 constant, left & right vary)
+        { bbox: { x0: 520, y0: 140, x1: 680, y1: 170 } },
+        { bbox: { x0: 550, y0: 180, x1: 650, y1: 210 } },
+        // Chart column label at x=220..360 (not left edge, not center of image)
+        { bbox: { x0: 220, y0: 500, x1: 360, y1: 530 } },
+        // Right-aligned footer near right edge
+        { bbox: { x0: 620, y0: 740, x1: 770, y1: 770 } }
+      ],
+      800
+    );
+
+    expect(regions[0].align).toBe('center');
+    expect(regions[1].align).toBe('left');
+    expect(regions[2].align).toBe('left');
+    expect(regions[1].groupId).toBe(regions[2].groupId);
+    expect(regions[3].align).toBe('center');
+    expect(regions[4].align).toBe('center');
+    expect(regions[3].groupId).toBe(regions[4].groupId);
+    expect(regions[5].align).toBe('center');
+    expect(regions[6].align).toBe('right');
+  });
+
+  it('balances multi-line wraps so trailing lines do not have single-character orphans', () => {
+    // At fontSize=10 and boxW=60 (6 chars max per line), 7 chars wraps to [6, 1] naively,
+    // whereas balanceWrapLines balances it to [4, 3].
+    const balanced = balanceWrapLines(fakeMeasure, '一二三四五六七', 60, 10);
+    expect(balanced).toEqual(['一二三四', '五六七']);
+
+    const fitted = fitTextInBox(fakeMeasure, '一二三四五六七', 60, 30, {
+      preferredFont: 10,
+      maxFont: 10
+    });
+    expect(fitted.fontSize).toBe(10);
+    expect(fitted.lines).toEqual(['一二三四', '五六七']);
   });
 });
 

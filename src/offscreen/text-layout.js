@@ -63,13 +63,45 @@ export function wrapText(measure, text, maxWidth, fontSize) {
 }
 
 /**
+ * Re-balance multi-line wraps (similar to CSS `text-wrap: balance`) via binary search
+ * so lines have more uniform visual widths and avoid 1-2 char orphan lines.
+ *
+ * @param {(str: string, fontSize: number) => number} measure
+ * @param {string} text
+ * @param {number} maxWidth
+ * @param {number} fontSize
+ * @returns {string[]}
+ */
+export function balanceWrapLines(measure, text, maxWidth, fontSize) {
+  const base = wrapText(measure, text, maxWidth, fontSize);
+  if (base.length <= 1) return base;
+
+  let lo = Math.max(fontSize, Math.floor(maxWidth / base.length));
+  let hi = maxWidth;
+  let bestWidth = maxWidth;
+
+  for (let i = 0; i < 6 && lo <= hi; i += 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    const candidate = wrapText(measure, text, mid, fontSize);
+    if (candidate.length <= base.length) {
+      bestWidth = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+
+  return wrapText(measure, text, bestWidth, fontSize);
+}
+
+/**
  * Fit text inside (boxW, boxH) by shrinking fontSize from min(maxFont, boxH * 0.85) down to minFont.
  *
  * @param {(str: string, fontSize: number) => number} measure
  * @param {string} text
  * @param {number} boxW
  * @param {number} boxH
- * @param {{ maxFont?: number, minFont?: number, lineHeight?: number }} [opts]
+ * @param {{ maxFont?: number, minFont?: number, lineHeight?: number, preferredFont?: number }} [opts]
  * @returns {{ fontSize: number, lines: string[] }}
  */
 export function fitTextInBox(measure, text, boxW, boxH, opts = {}) {
@@ -88,6 +120,14 @@ export function fitTextInBox(measure, text, boxW, boxH, opts = {}) {
     const totalH = lines.length * fontSize * lineHeight;
     const allFitWidth = lines.every((line) => measure(line, fontSize) <= safeW);
     if (totalH <= safeH * 1.15 && allFitWidth) {
+      if (lines.length >= 2) {
+        const balanced = balanceWrapLines(measure, text, safeW, fontSize);
+        const balH = balanced.length * fontSize * lineHeight;
+        const balFitW = balanced.every((line) => measure(line, fontSize) <= safeW);
+        if (balH <= safeH * 1.15 && balFitW) {
+          return { fontSize, lines: balanced };
+        }
+      }
       return { fontSize, lines };
     }
   }
@@ -308,5 +348,104 @@ export function normalizePaddleOcrRegions(ocrResult, imgW, imgH) {
   });
 
   return regions;
+}
+
+/**
+ * Infer visual text alignment ('left' | 'center' | 'right') and paragraph groupId
+ * for each detected region based on stacked-line geometry and horizontal positioning.
+ *
+ * @param {Array<{ bbox: { x0: number, y0: number, x1: number, y1: number }, medianWordHeight?: number, inkHeight?: number }>} regions
+ * @param {number} imgW
+ * @returns {Array}
+ */
+export function inferRegionAlignments(regions, imgW) {
+  const list = regions || [];
+  const safeW = Math.max(1, imgW || 1);
+  if (list.length === 0) return list;
+
+  const indices = list
+    .map((r, idx) => ({ r, idx }))
+    .filter(({ r }) => r && r.bbox)
+    .sort((a, b) => a.r.bbox.y0 - b.r.bbox.y0 || a.r.bbox.x0 - b.r.bbox.x0)
+    .map(({ idx }) => idx);
+
+  const visited = new Set();
+  const groups = [];
+
+  for (let i = 0; i < indices.length; i += 1) {
+    const startIdx = indices[i];
+    if (visited.has(startIdx)) continue;
+    visited.add(startIdx);
+    const group = [startIdx];
+
+    let cur = list[startIdx];
+    for (let j = i + 1; j < indices.length; j += 1) {
+      const nextIdx = indices[j];
+      if (visited.has(nextIdx)) continue;
+      const next = list[nextIdx];
+
+      const prevH = Math.max(1, cur.bbox.y1 - cur.bbox.y0);
+      const nextH = Math.max(1, next.bbox.y1 - next.bbox.y0);
+      const gap = next.bbox.y0 - cur.bbox.y1;
+      const overlap = Math.min(cur.bbox.x1, next.bbox.x1) - Math.max(cur.bbox.x0, next.bbox.x0);
+      const heightRatio = nextH / prevH;
+
+      if (
+        gap >= 0 &&
+        gap <= Math.max(prevH, nextH) * 1.35 &&
+        overlap > 0 &&
+        heightRatio >= 0.65 &&
+        heightRatio <= 1.55
+      ) {
+        visited.add(nextIdx);
+        group.push(nextIdx);
+        cur = next;
+      }
+    }
+
+    groups.push(group);
+  }
+
+  groups.forEach((group, gIndex) => {
+    if (group.length >= 2) {
+      const x0s = group.map((idx) => list[idx].bbox.x0);
+      const x1s = group.map((idx) => list[idx].bbox.x1);
+      const cxs = group.map((idx) => (list[idx].bbox.x0 + list[idx].bbox.x1) / 2);
+      const leftSpread = Math.max(...x0s) - Math.min(...x0s);
+      const centerSpread = Math.max(...cxs) - Math.min(...cxs);
+      const rightSpread = Math.max(...x1s) - Math.min(...x1s);
+
+      let align = 'left';
+      if (centerSpread <= leftSpread * 0.85 && centerSpread <= rightSpread * 0.85) {
+        align = 'center';
+      } else if (rightSpread <= leftSpread * 0.85) {
+        align = 'right';
+      }
+
+      group.forEach((idx) => {
+        list[idx].align = align;
+        list[idx].groupId = gIndex;
+      });
+    } else {
+      const idx = group[0];
+      const b = list[idx].bbox;
+      const cx = (b.x0 + b.x1) / 2;
+      const leftMargin = b.x0;
+      const rightMargin = safeW - b.x1;
+
+      let align = 'center';
+      if (Math.abs(cx - safeW / 2) <= safeW * 0.08) {
+        align = 'center';
+      } else if (rightMargin <= safeW * 0.14 && leftMargin >= safeW * 0.55) {
+        align = 'right';
+      } else if (leftMargin <= safeW * 0.18) {
+        align = 'left';
+      }
+
+      list[idx].align = align;
+    }
+  });
+
+  return list;
 }
 

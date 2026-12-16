@@ -6,6 +6,7 @@ import {
   computeOcrScale,
   filterNoiseWords,
   fitTextInBox,
+  inferRegionAlignments,
   normalizePaddleOcrRegions,
   scaleBlocks,
   splitLineByGaps
@@ -292,6 +293,81 @@ function measureInkMetrics(ctx, rects, bgRgb, imgW, imgH) {
   return { inkHeight, isBold };
 }
 
+function probeSafeHorizontalBounds(ctx, region, bgRgb, imgW, imgH, allRegions) {
+  const bbox = region.bbox;
+  const origX0 = Math.max(4, Math.floor(bbox.x0));
+  const origX1 = Math.min(imgW - 4, Math.ceil(bbox.x1));
+  const bboxW = Math.max(1, origX1 - origX0);
+  const bboxH = Math.max(6, bbox.y1 - bbox.y0);
+  const midY = (bbox.y0 + bbox.y1) / 2;
+
+  let hardMinX = 4;
+  let hardMaxX = imgW - 4;
+
+  (allRegions || []).forEach((other) => {
+    if (!other || other === region || !other.bbox) return;
+    const otherMidY = (other.bbox.y0 + other.bbox.y1) / 2;
+    if (Math.abs(otherMidY - midY) >= bboxH * 0.75) return;
+    if (other.bbox.x1 <= bbox.x0 + 4) {
+      hardMinX = Math.max(hardMinX, Math.floor(other.bbox.x1) + 6);
+    }
+    if (other.bbox.x0 >= bbox.x1 - 4) {
+      hardMaxX = Math.min(hardMaxX, Math.ceil(other.bbox.x0) - 6);
+    }
+  });
+
+  const maxExpand = Math.min(Math.max(40, Math.round(bboxW * 0.9)), 140);
+  const leftLimit = Math.max(hardMinX, origX0 - maxExpand);
+  const rightLimit = Math.min(hardMaxX, origX1 + maxExpand);
+
+  const sampleYs = [];
+  const yStart = bbox.y0 + bboxH * 0.2;
+  const yEnd = bbox.y1 - bboxH * 0.2;
+  for (let i = 0; i < 5; i += 1) {
+    const sy = Math.max(0, Math.min(imgH - 1, Math.round(yStart + ((yEnd - yStart) * i) / 4)));
+    sampleYs.push(sy);
+  }
+
+  const minY = Math.min(...sampleYs);
+  const maxY = Math.max(...sampleYs);
+  const stripH = Math.max(1, maxY - minY + 1);
+  const stripX0 = Math.max(0, Math.min(leftLimit, origX0));
+  const stripX1 = Math.min(imgW, Math.max(rightLimit, origX1));
+  const stripW = Math.max(1, stripX1 - stripX0);
+  const stripData = ctx.getImageData(stripX0, minY, stripW, stripH).data;
+  const [br, bg, bb] = bgRgb;
+
+  const isColumnSafe = (x) => {
+    const localX = x - stripX0;
+    if (localX < 0 || localX >= stripW) return false;
+    let safeCount = 0;
+    for (let i = 0; i < sampleYs.length; i += 1) {
+      const localY = sampleYs[i] - minY;
+      const idx = (localY * stripW + localX) * 4;
+      const dist = Math.hypot(stripData[idx] - br, stripData[idx + 1] - bg, stripData[idx + 2] - bb);
+      if (dist <= 45) safeCount += 1;
+    }
+    return safeCount >= 4;
+  };
+
+  let safeX0 = origX0;
+  for (let x = Math.floor(bbox.x0) - 2; x >= leftLimit; x -= 2) {
+    if (!isColumnSafe(x)) break;
+    safeX0 = x;
+  }
+
+  let safeX1 = origX1;
+  for (let x = Math.ceil(bbox.x1) + 2; x <= rightLimit; x += 2) {
+    if (!isColumnSafe(x)) break;
+    safeX1 = x;
+  }
+
+  return {
+    safeX0: Math.min(origX0, safeX0),
+    safeX1: Math.max(origX1, safeX1)
+  };
+}
+
 /**
  * Sample text color and glyph ink metrics before erasing, then erase each word bbox using top/bottom border gradient.
  */
@@ -304,7 +380,9 @@ function buildInpaintedBackground(img, regions) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0);
 
-  // Sample colors and glyph metrics first before mutating canvas pixels
+  inferRegionAlignments(regions, w);
+
+  // Sample colors, alignment safe bounds, and glyph metrics first before mutating canvas pixels
   const prepared = regions.map((region) => {
     const [r1, g1, b1] = sampleRowColor(ctx, region.bbox.x0, region.bbox.x1, region.bbox.y0 - 2, w, h);
     const [r2, g2, b2] = sampleRowColor(ctx, region.bbox.x0, region.bbox.x1, region.bbox.y1 + 2, w, h);
@@ -313,6 +391,9 @@ function buildInpaintedBackground(img, regions) {
     const { inkHeight, isBold } = measureInkMetrics(ctx, region.eraseRects, bgAvg, w, h);
     region.inkHeight = inkHeight;
     region.isBold = isBold;
+    const { safeX0, safeX1 } = probeSafeHorizontalBounds(ctx, region, bgAvg, w, h, regions);
+    region.safeX0 = safeX0;
+    region.safeX1 = safeX1;
 
     const pad = Math.min(5, Math.max(2, Math.round((region.medianWordHeight || 14) * 0.14)));
     const eraseOps = region.eraseRects.map((rect) => {
@@ -352,42 +433,76 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
 
   const fontFamily = '"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif';
   const regionList = regions || [];
+  inferRegionAlignments(regionList, w);
 
-  regionList.forEach((region) => {
-    if (!region.translatedText || !region.bbox) return;
-    const drawX = Math.max(2, Math.min(w - 14, Math.round(region.bbox.x0)));
+  const computedFonts = regionList.map((region) => {
+    if (!region || !region.bbox) return 14;
     const drawY = Math.max(2, Math.min(h - 14, Math.round(region.bbox.y0)));
-    const bboxW = Math.max(12, Math.min(Math.round(region.bbox.x1) - drawX, w - drawX - 4));
     const bboxH = Math.max(12, Math.min(Math.round(region.bbox.y1) - drawY, h - drawY - 4));
-
-    const targetFont = computeMatchedFontSize({
+    return computeMatchedFontSize({
       inkHeight: region.inkHeight,
       medianWordHeight: region.medianWordHeight,
       bboxH
     });
-    const weight = region.isBold === false ? '600' : 'bold';
+  });
 
-    const midY = (region.bbox.y0 + region.bbox.y1) / 2;
-    const rightNeighbors = regionList.filter(
-      (other) =>
-        other !== region &&
-        other.bbox &&
-        Math.abs((other.bbox.y0 + other.bbox.y1) / 2 - midY) < bboxH * 0.7 &&
-        other.bbox.x0 > region.bbox.x1 - 4
-    );
-    const allowedW =
-      rightNeighbors.length === 0
-        ? Math.min(Math.round(bboxW * 1.18), w - drawX - 4)
-        : Math.min(
-            bboxW,
-            Math.max(12, Math.round(Math.min(...rightNeighbors.map((o) => o.bbox.x0)) - drawX - 4))
-          );
+  const groupBuckets = new Map();
+  regionList.forEach((region, idx) => {
+    if (!region || region.groupId === undefined) return;
+    if (!groupBuckets.has(region.groupId)) groupBuckets.set(region.groupId, []);
+    groupBuckets.get(region.groupId).push(idx);
+  });
+
+  groupBuckets.forEach((idxs) => {
+    if (idxs.length < 2) return;
+    const fonts = idxs.map((idx) => computedFonts[idx]).slice().sort((a, b) => a - b);
+    const minF = fonts[0];
+    const maxF = fonts[fonts.length - 1];
+    if (minF > 0 && maxF <= minF * 1.22) {
+      const medF = fonts[Math.floor(fonts.length / 2)];
+      idxs.forEach((idx) => {
+        computedFonts[idx] = medF;
+      });
+    }
+  });
+
+  regionList.forEach((region, idx) => {
+    if (!region.translatedText || !region.bbox) return;
+    const origX0 = Math.max(4, Math.min(w - 16, Math.round(region.bbox.x0)));
+    const origX1 = Math.max(origX0 + 12, Math.min(w - 4, Math.round(region.bbox.x1)));
+    const drawY = Math.max(2, Math.min(h - 14, Math.round(region.bbox.y0)));
+    const origW = Math.max(12, origX1 - origX0);
+    const bboxH = Math.max(12, Math.min(Math.round(region.bbox.y1) - drawY, h - drawY - 4));
+
+    const targetFont = computedFonts[idx];
+    const weight = region.isBold === false ? '600' : 'bold';
+    const align = region.align || 'left';
 
     const measure = (str, size) => {
       ctx.font = `${weight} ${size}px ${fontFamily}`;
       return ctx.measureText(str).width;
     };
 
+    const safeX0 = typeof region.safeX0 === 'number' ? Math.max(4, region.safeX0) : origX0;
+    const safeX1 = typeof region.safeX1 === 'number' ? Math.min(w - 4, region.safeX1) : origX1;
+    const neededW = measure(region.translatedText, targetFont);
+
+    let drawX0 = origX0;
+    let drawX1 = origX1;
+    if (neededW > origW * 1.02) {
+      if (align === 'right') {
+        drawX0 = Math.min(origX0, Math.max(safeX0, origX1 - Math.ceil(neededW) - 4));
+      } else if (align === 'center') {
+        const midX = (origX0 + origX1) / 2;
+        const halfNeed = Math.ceil(neededW / 2) + 2;
+        drawX0 = Math.min(origX0, Math.max(safeX0, Math.round(midX - halfNeed)));
+        drawX1 = Math.max(origX1, Math.min(safeX1, Math.round(midX + halfNeed)));
+      } else {
+        drawX1 = Math.max(origX1, Math.min(safeX1, origX0 + Math.ceil(neededW) + 4));
+      }
+    }
+
+    const allowedW = Math.max(12, drawX1 - drawX0);
     const { fontSize, lines } = fitTextInBox(
       measure,
       region.translatedText,
@@ -402,18 +517,20 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
     ctx.font = `${weight} ${fontSize}px ${fontFamily}`;
     ctx.fillStyle = region.textColor || '#111111';
     ctx.textBaseline = 'top';
+    ctx.textAlign = align;
 
     const lineHeight = fontSize * 1.2;
     const totalH = lines.length * lineHeight;
     const startY = Math.max(drawY, drawY + (bboxH - totalH) / 2);
     const clipH = Math.min(h - drawY + 2, Math.max(bboxH, totalH) + 4);
+    const anchorX = align === 'center' ? (drawX0 + drawX1) / 2 : align === 'right' ? drawX1 : drawX0;
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(drawX - 2, drawY - 2, allowedW + 4, clipH);
+    ctx.rect(drawX0 - 2, drawY - 2, allowedW + 4, clipH);
     ctx.clip();
-    lines.forEach((lineText, idx) => {
-      ctx.fillText(lineText, drawX, startY + idx * lineHeight);
+    lines.forEach((lineText, lineIdx) => {
+      ctx.fillText(lineText, anchorX, startY + lineIdx * lineHeight);
     });
     ctx.restore();
   });
