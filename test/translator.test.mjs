@@ -10,7 +10,8 @@ const localAI = require('../src/shared/local-ai.js');
 import {
   translateWithGoogle,
   translateWithOpenAI,
-  translateImageWithVision
+  translateImageWithVision,
+  translateImageLocalOCR
 } from '../src/background/service-worker.js';
 
 describe('Cache & Local AI', () => {
@@ -98,6 +99,39 @@ describe('Background Translation Engines', () => {
     );
     expect(res.usedEngine).toBe('vision-llm');
     expect(res.translatedText).toContain('销售漏斗');
+    vi.unstubAllGlobals();
+  });
+
+  it('runs local OCR via offscreen document and translates extracted text without API key', async () => {
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        headers: { get: () => 'image/jpeg' },
+        arrayBuffer: async () => new Uint8Array([255, 216, 255]).buffer
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => [[['普华永道与 Guidewire', 'PwC and Guidewire']], null, 'en']
+      });
+    vi.stubGlobal('fetch', mockFetch);
+    vi.stubGlobal('chrome', {
+      runtime: {
+        getURL: (p) => `chrome-extension://test/${p}`,
+        getContexts: vi.fn().mockResolvedValue([{ documentUrl: 'chrome-extension://test/src/offscreen/offscreen.html' }]),
+        sendMessage: vi.fn().mockResolvedValue({ ok: true, text: 'PwC and Guidewire' })
+      },
+      offscreen: { createDocument: vi.fn() }
+    });
+
+    const res = await translateImageLocalOCR(
+      'https://media.licdn.com/dms/image/v2/demo.jpg',
+      'zh-CN',
+      { engine: 'auto' }
+    );
+    expect(res.usedEngine).toBe('local-ocr');
+    expect(res.ocrText).toBe('PwC and Guidewire');
+    expect(res.translatedText).toBe('普华永道与 Guidewire');
     vi.unstubAllGlobals();
   });
 });

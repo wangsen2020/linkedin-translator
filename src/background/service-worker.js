@@ -101,6 +101,58 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
+async function fetchImageAsDataUrl(imageUrl) {
+  const imgRes = await fetchWithTimeout(imageUrl);
+  if (!imgRes.ok) {
+    throw new Error(`图片读取失败 HTTP ${imgRes.status}`);
+  }
+  const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+  const buf = await imgRes.arrayBuffer();
+  return `data:${contentType};base64,${arrayBufferToBase64(buf)}`;
+}
+
+async function ensureOffscreenDocument() {
+  const offscreenUrl = chrome.runtime.getURL('src/offscreen/offscreen.html');
+  if (typeof chrome.runtime.getContexts === 'function') {
+    const existing = await chrome.runtime.getContexts({
+      contextTypes: ['OFFSCREEN_DOCUMENT'],
+      documentUrls: [offscreenUrl]
+    });
+    if (existing.length > 0) return;
+  }
+  await chrome.offscreen.createDocument({
+    url: 'src/offscreen/offscreen.html',
+    reasons: ['WORKERS'],
+    justification: 'Run local Tesseract.js OCR worker for LinkedIn image translation'
+  });
+}
+
+/**
+ * Extract text locally via Tesseract.js in offscreen document, then translate text.
+ */
+export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}) {
+  const dataUrl = await fetchImageAsDataUrl(imageUrl);
+  await ensureOffscreenDocument();
+  const ocrRes = await chrome.runtime.sendMessage({
+    type: 'OCR_IMAGE',
+    payload: { dataUrl }
+  });
+  if (!ocrRes || !ocrRes.ok || !ocrRes.text) {
+    throw new Error(ocrRes?.error || '本地 OCR 未识别到文字');
+  }
+
+  const translated =
+    settings.engine === 'openai' && settings.openaiApiKey
+      ? await translateWithOpenAI(ocrRes.text, targetLang, settings)
+      : await translateWithGoogle(ocrRes.text, targetLang);
+
+  return {
+    translatedText: translated.translatedText,
+    ocrText: ocrRes.text,
+    usedEngine: 'local-ocr'
+  };
+}
+
 /**
  * Fetch an image in background (bypassing page CORS) and translate it via Vision LLM.
  */
@@ -113,13 +165,7 @@ export async function translateImageWithVision(imageUrl, targetLang, settings) {
     throw new Error('请先在插件弹窗填写支持视觉的 AI API Key（如 gpt-4o-mini / gemini-2.5-flash）');
   }
 
-  const imgRes = await fetchWithTimeout(imageUrl);
-  if (!imgRes.ok) {
-    throw new Error(`图片读取失败 HTTP ${imgRes.status}`);
-  }
-  const contentType = imgRes.headers.get('content-type') || 'image/jpeg';
-  const buf = await imgRes.arrayBuffer();
-  const dataUrl = `data:${contentType};base64,${arrayBufferToBase64(buf)}`;
+  const dataUrl = await fetchImageAsDataUrl(imageUrl);
 
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) {
@@ -176,7 +222,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
           sendResponse({ ok: false, error: 'Missing imageUrl' });
           return;
         }
-        const result = await translateImageWithVision(imageUrl, targetLang || 'zh-CN', settings || {});
+        const useVision = settings?.engine === 'openai' && Boolean(String(settings?.openaiApiKey || '').trim());
+        const result = useVision
+          ? await translateImageWithVision(imageUrl, targetLang || 'zh-CN', settings || {})
+          : await translateImageLocalOCR(imageUrl, targetLang || 'zh-CN', settings || {});
         sendResponse({ ok: true, result });
       })().catch((err) => {
         sendResponse({ ok: false, error: err?.message || 'Image translation failed' });

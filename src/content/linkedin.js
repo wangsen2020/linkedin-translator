@@ -688,7 +688,7 @@
 
     btn.disabled = true;
     btn.textContent = '识图中...';
-    showImagePopover(posX, posY, 'Vision AI 识图翻译', '正在识别并翻译图片内容...');
+    showImagePopover(posX, posY, '图片翻译', '正在本地 OCR 识图并翻译...');
 
     try {
       if (typeof chrome === 'undefined' || !chrome.runtime?.id || !chrome.runtime?.sendMessage) {
@@ -705,7 +705,9 @@
       if (!response || !response.ok) {
         throw new Error(response?.error || '图片翻译失败');
       }
-      showImagePopover(posX, posY, 'Vision AI 识图翻译', response.result.translatedText, false);
+      const engineTitle =
+        response.result.usedEngine === 'local-ocr' ? '本地 OCR 识图翻译' : 'Vision AI 识图翻译';
+      showImagePopover(posX, posY, engineTitle, response.result.translatedText, false);
     } catch (err) {
       showImagePopover(posX, posY, '识图失败', err.message || '图片翻译失败', true);
     } finally {
