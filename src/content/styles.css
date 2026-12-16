@@ -59,6 +59,7 @@
 
 .lt-composer-bar {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   margin: 6px 0 4px 0;
 }
@@ -68,6 +69,7 @@
   align-items: center;
   height: 24px;
   padding: 0 10px;
+  margin-left: 8px;
   border: 1px solid #0a66c2;
   border-radius: 12px;
   background: #ffffff;
@@ -80,6 +82,44 @@
 
 .lt-composer-btn:hover:not(:disabled) {
   background: #eef3f8;
+}
+
+.lt-composer-preview {
+  margin: 4px 0 8px 0;
+  padding: 8px 10px;
+  border-left: 3px solid #0a66c2;
+  border-radius: 4px;
+  background: rgba(10, 102, 194, 0.05);
+  color: #1d2226;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.lt-composer-preview-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #666666;
+}
+
+.lt-composer-apply-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid #0a66c2;
+  border-radius: 11px;
+  background: #0a66c2;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lt-composer-apply-btn:hover {
+  background: #004182;
 }
 
 .lt-chat-translation {

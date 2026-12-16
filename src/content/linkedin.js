@@ -339,8 +339,89 @@
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'lt-composer-btn';
-    btn.title = '快捷键 Alt+T 翻译输入框内容';
+    btn.title = '快捷键 Alt+T 立即用译文替换输入框';
     btn.textContent = `译→${(currentSettings.inputTargetLang || 'en').toUpperCase()}`;
+
+    const previewBox = document.createElement('div');
+    previewBox.className = 'lt-composer-preview';
+    previewBox.style.display = 'none';
+
+    const previewTextEl = document.createElement('div');
+    previewTextEl.className = 'lt-composer-preview-text';
+
+    const previewFooter = document.createElement('div');
+    previewFooter.className = 'lt-composer-preview-footer';
+
+    const previewMeta = document.createElement('span');
+    previewMeta.textContent = '实时译文预览';
+
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'lt-composer-apply-btn';
+    applyBtn.textContent = '填入译文';
+    applyBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const translated = previewTextEl.textContent.trim();
+      if (translated) {
+        replaceComposerContent(editor, translated);
+        previewBox.style.display = 'none';
+      }
+    });
+
+    previewFooter.appendChild(previewMeta);
+    previewFooter.appendChild(applyBtn);
+    previewBox.appendChild(previewTextEl);
+    previewBox.appendChild(previewFooter);
+
+    let isComposing = false;
+    let liveTimer = null;
+    let latestSeq = 0;
+
+    async function runLivePreview() {
+      const rawText = (editor.innerText || editor.textContent || '').trim();
+      const targetLang = currentSettings.inputTargetLang || 'en';
+      if (!rawText || rawText.length < 2 || isLikelyTargetLanguage(rawText, targetLang)) {
+        previewBox.style.display = 'none';
+        return;
+      }
+
+      const seq = ++latestSeq;
+      previewBox.style.display = 'block';
+      previewTextEl.textContent = '实时翻译中...';
+      applyBtn.style.display = 'none';
+
+      try {
+        const result = await translateTextPipeline(rawText, targetLang, currentSettings);
+        if (seq !== latestSeq) return;
+        if (result.skipped || !result.translatedText) {
+          previewBox.style.display = 'none';
+          return;
+        }
+        previewTextEl.textContent = result.translatedText;
+        previewMeta.textContent = `实时预览 · ${formatEngineLabel(result.usedEngine)}`;
+        applyBtn.style.display = 'inline-block';
+      } catch (err) {
+        if (seq !== latestSeq) return;
+        previewTextEl.textContent = `实时翻译失败: ${err.message || '请重试'}`;
+        applyBtn.style.display = 'none';
+      }
+    }
+
+    function scheduleLivePreview() {
+      if (isComposing) return;
+      if (liveTimer) clearTimeout(liveTimer);
+      liveTimer = setTimeout(runLivePreview, 550);
+    }
+
+    editor.addEventListener('compositionstart', () => {
+      isComposing = true;
+    });
+    editor.addEventListener('compositionend', () => {
+      isComposing = false;
+      scheduleLivePreview();
+    });
+    editor.addEventListener('input', scheduleLivePreview);
 
     btn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -357,6 +438,11 @@
 
     bar.appendChild(btn);
     editor.insertAdjacentElement('afterend', bar);
+    bar.insertAdjacentElement('afterend', previewBox);
+
+    if ((editor.innerText || editor.textContent || '').trim().length >= 2) {
+      scheduleLivePreview();
+    }
   }
 
   function attachChatBubbleTranslator(bubble) {
