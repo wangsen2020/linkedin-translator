@@ -590,84 +590,107 @@
 
   let floatingImgBtn = null;
   let floatingImgPopover = null;
+  let floatingComparePopover = null;
   let activeHoverImg = null;
   let hideImgBtnTimer = null;
-  const imgOverlayMap = new WeakMap();
-  const activeOverlayImgs = new Set();
 
-  function positionOverlayForImg(img) {
-    const layer = imgOverlayMap.get(img);
-    if (!layer) return;
-    if (!img.isConnected || layer.dataset.hidden === '1') {
-      layer.style.display = 'none';
-      return;
+  function renderSideBySideImageOverlay(img, data) {
+    if (!document.body) return;
+    if (!floatingComparePopover) {
+      floatingComparePopover = document.createElement('div');
+      floatingComparePopover.className = 'lt-img-compare-popover';
+      document.body.appendChild(floatingComparePopover);
+
+      document.addEventListener('click', (e) => {
+        if (
+          floatingComparePopover.style.display === 'block' &&
+          !floatingComparePopover.contains(e.target) &&
+          e.target !== floatingImgBtn
+        ) {
+          floatingComparePopover.style.display = 'none';
+        }
+      });
     }
+
     const r = img.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
-    if (r.width === 0 || r.height === 0 || r.bottom < 0 || r.top > vh) {
-      layer.style.display = 'none';
-      return;
+    const natW = Number(data.imageWidth) || img.naturalWidth || r.width || 400;
+    const natH = Number(data.imageHeight) || img.naturalHeight || r.height || 300;
+    const aspect = natH / natW;
+
+    const maxAvailW = Math.max(280, vw - r.right - 24);
+    let stageW = Math.min(r.width || 420, maxAvailW, 520);
+    let stageH = stageW * aspect;
+    const maxStageH = vh - 72;
+    if (stageH > maxStageH) {
+      stageH = maxStageH;
+      stageW = stageH / aspect;
     }
-    layer.style.display = 'block';
-    layer.style.left = `${Math.round(r.left)}px`;
-    layer.style.top = `${Math.round(r.top)}px`;
-    layer.style.width = `${Math.round(r.width)}px`;
-    layer.style.height = `${Math.round(r.height)}px`;
 
-    const natW = Number(layer.dataset.natW) || r.width;
-    const natH = Number(layer.dataset.natH) || r.height;
-    const scaleX = r.width / natW;
-    const scaleY = r.height / natH;
+    floatingComparePopover.innerHTML = '';
 
-    layer.querySelectorAll('.lt-img-patch').forEach((patch) => {
-      const x0 = Number(patch.dataset.x0) * scaleX;
-      const y0 = Number(patch.dataset.y0) * scaleY;
-      const w = Math.max(24, (Number(patch.dataset.x1) - Number(patch.dataset.x0)) * scaleX);
-      const h = Math.max(18, (Number(patch.dataset.y1) - Number(patch.dataset.y0)) * scaleY);
-      patch.style.left = `${Math.round(x0)}px`;
-      patch.style.top = `${Math.round(y0)}px`;
-      patch.style.width = `${Math.round(w)}px`;
-      patch.style.minHeight = `${Math.round(h)}px`;
-      patch.style.maxHeight = `${Math.round(Math.max(h * 1.4, h + 14))}px`;
-      const estLines = Math.max(1, Math.ceil((patch.textContent.length * 12) / Math.max(w, 40)));
-      const fontSize = Math.max(10, Math.min(20, Math.round((h / estLines) * 0.68)));
-      patch.style.fontSize = `${fontSize}px`;
+    const header = document.createElement('div');
+    header.className = 'lt-img-compare-header';
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = '译图对照（原图背景 + 对应位置译文）';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'lt-img-popover-close';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => {
+      floatingComparePopover.style.display = 'none';
     });
-  }
+    header.appendChild(titleSpan);
+    header.appendChild(closeBtn);
 
-  function positionAllOverlays() {
-    positionFloatingImgBtn();
-    activeOverlayImgs.forEach((img) => positionOverlayForImg(img));
-  }
+    const stage = document.createElement('div');
+    stage.className = 'lt-img-compare-stage';
+    stage.style.width = `${Math.round(stageW)}px`;
+    stage.style.height = `${Math.round(stageH)}px`;
 
-  function renderInPlaceImageOverlay(img, data) {
-    let layer = imgOverlayMap.get(img);
-    if (!layer) {
-      layer = document.createElement('div');
-      layer.className = 'lt-img-overlay-layer';
-      document.body.appendChild(layer);
-      imgOverlayMap.set(img, layer);
-      activeOverlayImgs.add(img);
-    }
+    const bgImg = document.createElement('img');
+    bgImg.className = 'lt-img-compare-bg';
+    bgImg.src = img.src;
+    bgImg.style.width = `${Math.round(stageW)}px`;
+    bgImg.style.height = `${Math.round(stageH)}px`;
+    stage.appendChild(bgImg);
 
-    layer.dataset.natW = String(data.imageWidth || img.naturalWidth || 1);
-    layer.dataset.natH = String(data.imageHeight || img.naturalHeight || 1);
-    layer.dataset.hidden = '0';
-    layer.innerHTML = '';
+    const scaleX = stageW / natW;
+    const scaleY = stageH / natH;
 
     (data.regions || []).forEach((region) => {
       if (!region.translatedText || !region.bbox) return;
-      const patch = document.createElement('div');
-      patch.className = 'lt-img-patch';
-      patch.dataset.x0 = String(region.bbox.x0);
-      patch.dataset.y0 = String(region.bbox.y0);
-      patch.dataset.x1 = String(region.bbox.x1);
-      patch.dataset.y1 = String(region.bbox.y1);
-      patch.textContent = region.translatedText;
-      layer.appendChild(patch);
+      const x0 = region.bbox.x0 * scaleX;
+      const y0 = region.bbox.y0 * scaleY;
+      const w = Math.max(24, (region.bbox.x1 - region.bbox.x0) * scaleX);
+      const h = Math.max(18, (region.bbox.y1 - region.bbox.y0) * scaleY);
+
+      const textDiv = document.createElement('div');
+      textDiv.className = 'lt-img-compare-text';
+      textDiv.style.left = `${Math.round(x0)}px`;
+      textDiv.style.top = `${Math.round(y0)}px`;
+      textDiv.style.width = `${Math.round(w)}px`;
+      textDiv.style.minHeight = `${Math.round(h)}px`;
+      const estLines = Math.max(1, Math.ceil((region.translatedText.length * 12) / Math.max(w, 40)));
+      const fontSize = Math.max(11, Math.min(20, Math.round((h / estLines) * 0.68)));
+      textDiv.style.fontSize = `${fontSize}px`;
+      textDiv.textContent = region.translatedText;
+      textDiv.title = region.text;
+      stage.appendChild(textDiv);
     });
 
-    positionOverlayForImg(img);
+    floatingComparePopover.appendChild(header);
+    floatingComparePopover.appendChild(stage);
+    floatingComparePopover.style.display = 'block';
+
+    const popW = stageW + 16;
+    const popH = stageH + 44;
+    const left =
+      r.right + 12 + popW <= vw - 8 ? r.right + 12 : Math.max(12, vw - popW - 12);
+    const top = Math.max(12, Math.min(r.top, vh - popH - 12));
+    floatingComparePopover.style.left = `${Math.round(left)}px`;
+    floatingComparePopover.style.top = `${Math.round(top)}px`;
   }
 
   function positionFloatingImgBtn() {
@@ -715,8 +738,8 @@
       });
       document.body.appendChild(floatingImgBtn);
 
-      window.addEventListener('scroll', positionAllOverlays, { passive: true, capture: true });
-      window.addEventListener('resize', positionAllOverlays, { passive: true });
+      window.addEventListener('scroll', positionFloatingImgBtn, { passive: true, capture: true });
+      window.addEventListener('resize', positionFloatingImgBtn, { passive: true });
     }
 
     if (!floatingImgPopover) {
@@ -780,15 +803,6 @@
     if (!ui) return;
     const btn = ui.floatingImgBtn;
 
-    const existingLayer = imgOverlayMap.get(img);
-    if (existingLayer) {
-      const nextHidden = existingLayer.dataset.hidden !== '1';
-      existingLayer.dataset.hidden = nextHidden ? '1' : '0';
-      positionOverlayForImg(img);
-      btn.textContent = nextHidden ? '译图' : '原图';
-      return;
-    }
-
     const rect = btn.getBoundingClientRect();
     const posX = clientX || rect.left;
     const posY = clientY || rect.bottom;
@@ -813,17 +827,15 @@
       }
 
       if (response.result.usedEngine === 'local-ocr-overlay' && Array.isArray(response.result.regions)) {
-        renderInPlaceImageOverlay(img, response.result);
-        btn.textContent = '原图';
+        renderSideBySideImageOverlay(img, response.result);
       } else {
         showImagePopover(posX, posY, 'Vision AI 识图翻译', response.result.translatedText, false);
-        btn.textContent = '译图';
       }
     } catch (err) {
       showImagePopover(posX, posY, '识图失败', err.message || '图片翻译失败', true);
-      btn.textContent = '译图';
     } finally {
       btn.disabled = false;
+      btn.textContent = '译图';
     }
   }
 
@@ -837,9 +849,7 @@
       const ui = ensureImageFloatingUI();
       if (!ui) return;
       activeHoverImg = img;
-      const existingLayer = imgOverlayMap.get(img);
-      ui.floatingImgBtn.textContent =
-        existingLayer && existingLayer.dataset.hidden !== '1' ? '原图' : '译图';
+      ui.floatingImgBtn.textContent = '译图';
       ui.floatingImgBtn.style.display = 'inline-flex';
       positionFloatingImgBtn();
     });
