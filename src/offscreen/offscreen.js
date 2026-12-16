@@ -14,6 +14,7 @@ import {
   scaleBlocks,
   splitLineByGaps
 } from './text-layout.js';
+import { inpaintPatch } from './inpaint.js';
 
 const { createWorker } = Tesseract;
 
@@ -460,84 +461,34 @@ function parseRgbString(colorStr) {
   return [17, 17, 17];
 }
 
-function eraseWithStrokeMask(ctx, x0, y0, x1, y1, bgRgb) {
-  const sx = Math.max(0, Math.floor(x0));
-  const sy = Math.max(0, Math.floor(y0));
-  const sw = Math.max(1, Math.ceil(x1) - sx);
-  const sh = Math.max(1, Math.ceil(y1) - sy);
-  const imgData = ctx.getImageData(sx, sy, sw, sh);
-  const d = imgData.data;
-  const [br, bg, bb] = bgRgb;
+function eraseWithCloneInpaint(ctx, x0, y0, x1, y1, imgW, imgH, bgModeRgb) {
+  const ix0 = Math.max(0, Math.floor(x0));
+  const iy0 = Math.max(0, Math.floor(y0));
+  const ix1 = Math.min(imgW, Math.ceil(x1));
+  const iy1 = Math.min(imgH, Math.ceil(y1));
+  if (ix1 <= ix0 || iy1 <= iy0) return;
 
-  const mask = new Uint8Array(sw * sh);
-  for (let i = 0; i < sw * sh; i += 1) {
-    const idx = i * 4;
-    const dist = Math.hypot(d[idx] - br, d[idx + 1] - bg, d[idx + 2] - bb);
-    if (dist >= 36) {
-      mask[i] = 1;
-    }
-  }
+  const px0 = Math.max(0, ix0 - 4);
+  const py0 = Math.max(0, iy0 - 4);
+  const px1 = Math.min(imgW, ix1 + 4);
+  const py1 = Math.min(imgH, iy1 + 4);
+  const pw = Math.max(1, px1 - px0);
+  const ph = Math.max(1, py1 - py0);
 
-  const dilated = new Uint8Array(mask);
-  for (let y = 0; y < sh; y += 1) {
-    for (let x = 0; x < sw; x += 1) {
-      const i = y * sw + x;
-      if (!mask[i]) continue;
-      for (let dy = -1; dy <= 1; dy += 1) {
-        const ny = y + dy;
-        if (ny < 0 || ny >= sh) continue;
-        for (let dx = -1; dx <= 1; dx += 1) {
-          const nx = x + dx;
-          if (nx < 0 || nx >= sw) continue;
-          dilated[ny * sw + nx] = 1;
-        }
-      }
-    }
-  }
-
-  for (let y = 0; y < sh; y += 1) {
-    for (let x = 0; x < sw; x += 1) {
-      const i = y * sw + x;
-      if (!dilated[i]) continue;
-      let sr = 0;
-      let sg = 0;
-      let sb = 0;
-      let count = 0;
-      for (let dy = -2; dy <= 2; dy += 1) {
-        const ny = y + dy;
-        if (ny < 0 || ny >= sh) continue;
-        for (let dx = -2; dx <= 2; dx += 1) {
-          const nx = x + dx;
-          if (nx < 0 || nx >= sw) continue;
-          const ni = ny * sw + nx;
-          if (!dilated[ni]) {
-            const pIdx = ni * 4;
-            sr += d[pIdx];
-            sg += d[pIdx + 1];
-            sb += d[pIdx + 2];
-            count += 1;
-          }
-        }
-      }
-      const pOut = i * 4;
-      if (count > 0) {
-        d[pOut] = Math.round((sr / count) * 0.65 + br * 0.35);
-        d[pOut + 1] = Math.round((sg / count) * 0.65 + bg * 0.35);
-        d[pOut + 2] = Math.round((sb / count) * 0.65 + bb * 0.35);
-      } else {
-        d[pOut] = br;
-        d[pOut + 1] = bg;
-        d[pOut + 2] = bb;
-      }
-    }
-  }
-
-  ctx.putImageData(imgData, sx, sy);
+  const imgData = ctx.getImageData(px0, py0, pw, ph);
+  inpaintPatch(
+    imgData.data,
+    imgData.width,
+    imgData.height,
+    { x0: ix0 - px0, y0: iy0 - py0, x1: ix1 - px0, y1: iy1 - py0 },
+    bgModeRgb
+  );
+  ctx.putImageData(imgData, px0, py0);
 }
 
 /**
  * Sample text color and glyph ink metrics before erasing, then erase each word bbox
- * with 4-side dominant color fill (or stroke-mask inpainting on textured backgrounds).
+ * with per-column non-text background interpolation and feathered stroke-mask inpainting.
  */
 function buildInpaintedBackground(img, regions) {
   const w = img.naturalWidth;
@@ -577,13 +528,7 @@ function buildInpaintedBackground(img, regions) {
 
   prepared.forEach((eraseOps) => {
     eraseOps.forEach(({ x0, y0, x1, y1, rectBg }) => {
-      if (rectBg.isTextured) {
-        eraseWithStrokeMask(ctx, x0, y0, x1, y1, rectBg.rgb);
-      } else {
-        const [r, g, b] = rectBg.rgb;
-        ctx.fillStyle = `rgb(${r},${g},${b})`;
-        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-      }
+      eraseWithCloneInpaint(ctx, x0, y0, x1, y1, w, h, rectBg.rgb);
     });
   });
 

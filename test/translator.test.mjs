@@ -30,6 +30,7 @@ import {
   formatTranslatedChinese,
   mergeParagraphRegions
 } from '../src/offscreen/text-layout.js';
+import { inpaintPatch } from '../src/offscreen/inpaint.js';
 
 describe('Cache & Local AI', () => {
   beforeEach(() => {
@@ -428,6 +429,80 @@ describe('Offscreen Text Layout', () => {
     expect(merged[0].lineCount).toBe(2);
     expect(merged[0].bbox).toEqual({ x0: 40, y0: 400, x1: 200, y1: 448 });
     expect(merged[0].eraseRects.length).toBe(2);
+  });
+
+  it('inpaintPatch seamlessly reconstructs diagonal gradient backgrounds and rejects black border outliers', () => {
+    // 1) Diagonal peach gradient (24x16) with black text stroke inside innerRect (4..20, 4..12)
+    const w = 24;
+    const h = 16;
+    const gradData = new Uint8ClampedArray(w * h * 4);
+    const expectedRgb = (x, y) => [
+      250 - Math.round((x / (w - 1)) * 15),
+      210 + Math.round((y / (h - 1)) * 30),
+      195 + Math.round((x / (w - 1)) * 20)
+    ];
+
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const idx = (y * w + x) * 4;
+        const [r, g, b] = expectedRgb(x, y);
+        gradData[idx] = r;
+        gradData[idx + 1] = g;
+        gradData[idx + 2] = b;
+        gradData[idx + 3] = 255;
+      }
+    }
+
+    // Paint black stroke block at x=10..13, y=7..8
+    for (let y = 7; y <= 8; y += 1) {
+      for (let x = 10; x <= 13; x += 1) {
+        const idx = (y * w + x) * 4;
+        gradData[idx] = 15;
+        gradData[idx + 1] = 15;
+        gradData[idx + 2] = 15;
+      }
+    }
+    const untouchedCorner = [gradData[0], gradData[1], gradData[2]];
+
+    inpaintPatch(gradData, w, h, { x0: 4, y0: 4, x1: 20, y1: 12 }, [242, 225, 205]);
+
+    // Check stroke pixels recovered local gradient accurately (<= 4) and corner untouched
+    for (let y = 7; y <= 8; y += 1) {
+      for (let x = 10; x <= 13; x += 1) {
+        const idx = (y * w + x) * 4;
+        const [er, eg, eb] = expectedRgb(x, y);
+        expect(Math.abs(gradData[idx] - er)).toBeLessThanOrEqual(4);
+        expect(Math.abs(gradData[idx + 1] - eg)).toBeLessThanOrEqual(4);
+        expect(Math.abs(gradData[idx + 2] - eb)).toBeLessThanOrEqual(4);
+      }
+    }
+    expect([gradData[0], gradData[1], gradData[2]]).toEqual(untouchedCorner);
+
+    // 2) White background with a solid black chart axis line at y=0..3 right above innerRect (y0=4..12)
+    const axisData = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const idx = (y * w + x) * 4;
+        const isAxis = y <= 3;
+        const isText = y >= 6 && y <= 9 && x >= 8 && x <= 15;
+        const val = isAxis || isText ? 10 : 254;
+        axisData[idx] = val;
+        axisData[idx + 1] = val;
+        axisData[idx + 2] = val;
+        axisData[idx + 3] = 255;
+      }
+    }
+
+    inpaintPatch(axisData, w, h, { x0: 4, y0: 4, x1: 20, y1: 12 }, [254, 254, 254]);
+
+    for (let y = 6; y <= 9; y += 1) {
+      for (let x = 8; x <= 15; x += 1) {
+        const idx = (y * w + x) * 4;
+        expect(axisData[idx]).toBeGreaterThanOrEqual(250);
+        expect(axisData[idx + 1]).toBeGreaterThanOrEqual(250);
+        expect(axisData[idx + 2]).toBeGreaterThanOrEqual(250);
+      }
+    }
   });
 });
 
