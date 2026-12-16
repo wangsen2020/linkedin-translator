@@ -6,6 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "postinstall": "node scripts/sync-vendor.mjs",
+    "reload": "node scripts/reload-cdp.mjs",
     "pack": "node scripts/pack.mjs"
   },
   "devDependencies": {
