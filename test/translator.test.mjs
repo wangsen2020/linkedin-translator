@@ -1,0 +1,104 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { JSDOM } from 'jsdom';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const cache = require('../src/shared/cache.js');
+const localAI = require('../src/shared/local-ai.js');
+import { translateWithGoogle, translateWithOpenAI } from '../src/background/service-worker.js';
+
+describe('Cache & Local AI', () => {
+  beforeEach(() => {
+    cache.clearMemoryCache();
+  });
+
+  it('stores and retrieves cached translations by engine and targetLang', async () => {
+    await cache.setCachedTranslation('google', 'zh-CN', 'Hello LinkedIn', {
+      translatedText: '你好领英',
+      usedEngine: 'google'
+    });
+    const hit = await cache.getCachedTranslation('google', 'zh-CN', 'Hello LinkedIn');
+    expect(hit).not.toBeNull();
+    expect(hit.translatedText).toBe('你好领英');
+
+    const miss = await cache.getCachedTranslation('openai', 'zh-CN', 'Hello LinkedIn');
+    expect(miss).toBeNull();
+  });
+
+  it('returns null gracefully when Chrome Translator API is unavailable', async () => {
+    const res = await localAI.translateWithChromeLocal('Hello world', 'zh-CN');
+    expect(res).toBeNull();
+  });
+});
+
+describe('Background Translation Engines', () => {
+  it('parses Google Translate gtx array response', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [[['你好，', 'Hello, '], ['世界', 'world']], null, 'en']
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const res = await translateWithGoogle('Hello, world', 'zh-CN');
+    expect(res.translatedText).toBe('你好，世界');
+    expect(res.detectedLang).toBe('en');
+    expect(res.usedEngine).toBe('google');
+    vi.unstubAllGlobals();
+  });
+
+  it('calls OpenAI-compatible chat completions endpoint', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: 'Looking forward to connecting!' } }]
+      })
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const res = await translateWithOpenAI('期待与您建立联系！', 'en', {
+      openaiBaseUrl: 'https://api.openai.com/v1',
+      openaiApiKey: 'test-key',
+      openaiModel: 'gpt-4o-mini'
+    });
+    expect(res.translatedText).toBe('Looking forward to connecting!');
+    expect(res.usedEngine).toBe('openai');
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
+  it('injects translate button on feed post, chat bubble, and composer without duplicating', () => {
+    const dom = new JSDOM(`
+      <div class="feed-shared-update-v2__description">
+        <div class="update-components-text">Excited to announce our new open-source AI release!</div>
+      </div>
+      <div class="msg-s-event-listitem__message-bubble">
+        <p class="msg-s-event-listitem__body">Hi there, let us sync tomorrow.</p>
+      </div>
+      <div class="msg-form__contenteditable" contenteditable="true" role="textbox">你好，很高兴认识你</div>
+    `);
+    globalThis.document = dom.window.document;
+    globalThis.Event = dom.window.Event;
+
+    const linkedin = require('../src/content/linkedin.js');
+    linkedin.setSettingsForTest({ enabled: true, autoTranslateChat: false, inputTargetLang: 'en' });
+
+    linkedin.scanLinkedInDom(dom.window.document);
+    linkedin.scanLinkedInDom(dom.window.document); // second scan must not duplicate
+
+    expect(dom.window.document.querySelectorAll('.lt-action-row').length).toBe(1);
+    expect(dom.window.document.querySelectorAll('.lt-composer-btn').length).toBe(1);
+    expect(
+      dom.window.document.querySelector('.msg-s-event-listitem__body').dataset.ltChatAttached
+    ).toBe('1');
+  });
+
+  it('enforces no CSS gap and 30px compact control height in popup.css', () => {
+    const css = fs.readFileSync(path.resolve('src/popup/popup.css'), 'utf8');
+    expect(css).not.toMatch(/\b(row-|column-)?gap\s*:/);
+    expect(css).toMatch(/\.lt-control\s*\{[\s\S]*height:\s*30px/);
+    expect(css).toMatch(/\.lt-btn\s*\{[\s\S]*height:\s*30px/);
+  });
+});

@@ -1,0 +1,403 @@
+(function (root) {
+  const { DEFAULT_SETTINGS, STORAGE_KEYS } = root.LTConstants || require('../shared/constants');
+  const { getCachedTranslation, setCachedTranslation } = root.LTCache || require('../shared/cache');
+  const { translateWithChromeLocal } = root.LTLocalAI || require('../shared/local-ai');
+
+  const TEXT_CONTAINER_SELECTORS = [
+    '.feed-shared-update-v2__description .update-components-text',
+    '.update-components-text.relative',
+    '[data-test-id="main-feed-activity-card__commentary"]',
+    '.comments-comment-item__main-content',
+    '.comments-comment-entity__content',
+    '.jobs-description__content .jobs-box__html-content',
+    '#job-details',
+    'section.artdeco-card .pv-shared-text-with-see-more'
+  ];
+
+  const COMPOSER_SELECTOR = 'div[contenteditable="true"][role="textbox"]';
+  const CHAT_BUBBLE_SELECTOR = '.msg-s-event-listitem__body, .msg-s-message-group__meta + .msg-s-event-listitem__message-bubble .msg-s-event-listitem__body';
+
+  let currentSettings = { ...DEFAULT_SETTINGS };
+  let intersectionObserver = null;
+  let scanTimer = null;
+
+  function isMeaningfulText(text) {
+    const cleaned = String(text || '').trim();
+    if (cleaned.length < 8) return false;
+    return /[\p{L}\p{N}]/u.test(cleaned);
+  }
+
+  function extractCleanText(el) {
+    if (!el) return '';
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll('.lt-action-row, .lt-result-box, .visually-hidden').forEach((n) => n.remove());
+    return (clone.innerText || clone.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  async function requestBackgroundTranslation(text, targetLang, engine, settings) {
+    if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) {
+      throw new Error('Extension runtime unavailable');
+    }
+    const response = await chrome.runtime.sendMessage({
+      type: 'TRANSLATE_TEXT',
+      payload: { text, targetLang, engine, settings }
+    });
+    if (!response || !response.ok) {
+      throw new Error(response?.error || 'Translation failed');
+    }
+    return response.result;
+  }
+
+  async function translateTextPipeline(text, targetLang, settings = currentSettings) {
+    const engine = settings.engine || 'auto';
+    const cached = await getCachedTranslation(engine, targetLang, text);
+    if (cached) {
+      return { ...cached, fromCache: true };
+    }
+
+    let result = null;
+    if (engine === 'auto') {
+      result = await translateWithChromeLocal(text, targetLang);
+    }
+
+    if (!result) {
+      const remoteEngine = engine === 'openai' ? 'openai' : 'google';
+      result = await requestBackgroundTranslation(text, targetLang, remoteEngine, settings);
+    }
+
+    await setCachedTranslation(engine, targetLang, text, result);
+    return { ...result, fromCache: false };
+  }
+
+  function formatEngineLabel(usedEngine) {
+    if (usedEngine === 'chrome-local') return 'Chrome 本地';
+    if (usedEngine === 'openai') return 'AI 翻译';
+    return 'Google';
+  }
+
+  function renderResultBox(actionRow, result) {
+    let box = actionRow.nextElementSibling;
+    if (!box || !box.classList.contains('lt-result-box')) {
+      box = document.createElement('div');
+      box.className = 'lt-result-box';
+      actionRow.insertAdjacentElement('afterend', box);
+    }
+
+    box.innerHTML = '';
+    const textEl = document.createElement('div');
+    textEl.className = 'lt-result-text';
+    textEl.textContent = result.translatedText;
+
+    const metaEl = document.createElement('div');
+    metaEl.className = 'lt-result-meta';
+    metaEl.textContent = `${formatEngineLabel(result.usedEngine)}${result.fromCache ? ' · 已缓存' : ''}`;
+
+    box.appendChild(textEl);
+    box.appendChild(metaEl);
+    box.style.display = 'block';
+    return box;
+  }
+
+  function renderErrorBox(actionRow, message) {
+    let box = actionRow.nextElementSibling;
+    if (!box || !box.classList.contains('lt-result-box')) {
+      box = document.createElement('div');
+      box.className = 'lt-result-box lt-result-error';
+      actionRow.insertAdjacentElement('afterend', box);
+    } else {
+      box.classList.add('lt-result-error');
+    }
+    box.textContent = `翻译失败：${message}`;
+    box.style.display = 'block';
+  }
+
+  async function handleTranslateClick(container, btn, actionRow) {
+    const existingBox = actionRow.nextElementSibling;
+    if (
+      existingBox &&
+      existingBox.classList.contains('lt-result-box') &&
+      !existingBox.classList.contains('lt-result-error') &&
+      existingBox.dataset.targetLang === currentSettings.targetLang
+    ) {
+      const hidden = existingBox.style.display === 'none';
+      existingBox.style.display = hidden ? 'block' : 'none';
+      btn.textContent = hidden ? '收起译文' : '显示译文';
+      return;
+    }
+
+    const text = extractCleanText(container);
+    if (!isMeaningfulText(text)) return;
+
+    btn.disabled = true;
+    btn.classList.add('lt-loading');
+    btn.textContent = '翻译中...';
+
+    try {
+      const result = await translateTextPipeline(text, currentSettings.targetLang, currentSettings);
+      const box = renderResultBox(actionRow, result);
+      box.classList.remove('lt-result-error');
+      box.dataset.targetLang = currentSettings.targetLang;
+      btn.textContent = '收起译文';
+    } catch (err) {
+      renderErrorBox(actionRow, err.message || '请稍后重试');
+      btn.textContent = '重试翻译';
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('lt-loading');
+    }
+  }
+
+  function attachTranslatorToContainer(container) {
+    if (!container || container.dataset.ltAttached === '1') return;
+    if (container.closest('.lt-result-box, .lt-action-row')) return;
+    if (!isMeaningfulText(extractCleanText(container))) return;
+
+    container.dataset.ltAttached = '1';
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'lt-action-row';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lt-translate-btn';
+    btn.textContent = '译 · Translate';
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      handleTranslateClick(container, btn, actionRow);
+    });
+
+    actionRow.appendChild(btn);
+    container.insertAdjacentElement('afterend', actionRow);
+
+    if (currentSettings.autoTranslateFeed && intersectionObserver) {
+      intersectionObserver.observe(actionRow);
+    }
+  }
+
+  function replaceComposerContent(editor, translatedText) {
+    editor.focus();
+    let replaced = false;
+    try {
+      if (typeof document.execCommand === 'function') {
+        document.execCommand('selectAll', false, null);
+        replaced = document.execCommand('insertText', false, translatedText);
+      }
+    } catch (_err) {
+      replaced = false;
+    }
+
+    if (!replaced) {
+      editor.textContent = translatedText;
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  async function handleComposerTranslate(editor, btn) {
+    const rawText = (editor.innerText || editor.textContent || '').trim();
+    if (!rawText) return;
+
+    const prevLabel = btn.textContent;
+    btn.disabled = true;
+    btn.classList.add('lt-loading');
+    btn.textContent = '翻译中...';
+
+    try {
+      const result = await translateTextPipeline(
+        rawText,
+        currentSettings.inputTargetLang || 'en',
+        currentSettings
+      );
+      replaceComposerContent(editor, result.translatedText);
+      btn.textContent = '已替换 ✓';
+      setTimeout(() => {
+        btn.textContent = `译→${(currentSettings.inputTargetLang || 'en').toUpperCase()}`;
+      }, 1500);
+    } catch (_err) {
+      btn.textContent = '翻译失败';
+      setTimeout(() => {
+        btn.textContent = prevLabel;
+      }, 1800);
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('lt-loading');
+    }
+  }
+
+  function attachComposerButton(editor) {
+    if (!editor || editor.dataset.ltEditor === '1') return;
+    editor.dataset.ltEditor = '1';
+
+    const bar = document.createElement('div');
+    bar.className = 'lt-composer-bar';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lt-composer-btn';
+    btn.title = '快捷键 Alt+T 翻译输入框内容';
+    btn.textContent = `译→${(currentSettings.inputTargetLang || 'en').toUpperCase()}`;
+
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      handleComposerTranslate(editor, btn);
+    });
+
+    editor.addEventListener('keydown', (e) => {
+      if (e.altKey && (e.key === 't' || e.key === 'T')) {
+        e.preventDefault();
+        handleComposerTranslate(editor, btn);
+      }
+    });
+
+    bar.appendChild(btn);
+    editor.insertAdjacentElement('afterend', bar);
+  }
+
+  function attachChatBubbleTranslator(bubble) {
+    if (!bubble || bubble.dataset.ltChatAttached === '1') return;
+    if (bubble.closest('.lt-result-box, .lt-chat-translation')) return;
+    const text = extractCleanText(bubble);
+    if (!text || text.length < 2 || !/[\p{L}\p{N}]/u.test(text)) return;
+
+    bubble.dataset.ltChatAttached = '1';
+
+    const translateBubble = async () => {
+      if (bubble.dataset.ltChatLoading === '1') return;
+      bubble.dataset.ltChatLoading = '1';
+      let overlay = bubble.parentElement?.querySelector('.lt-chat-translation');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.className = 'lt-chat-translation';
+        bubble.insertAdjacentElement('afterend', overlay);
+      }
+      overlay.textContent = '翻译中...';
+      try {
+        const result = await translateTextPipeline(text, currentSettings.targetLang, currentSettings);
+        if (result.translatedText.trim() === text.trim()) {
+          overlay.remove();
+          return;
+        }
+        overlay.textContent = result.translatedText;
+        overlay.title = `${formatEngineLabel(result.usedEngine)}${result.fromCache ? ' · 已缓存' : ''}`;
+      } catch (err) {
+        overlay.textContent = `翻译失败: ${err.message || '请重试'}`;
+        overlay.classList.add('lt-result-error');
+      } finally {
+        bubble.dataset.ltChatLoading = '0';
+      }
+    };
+
+    if (currentSettings.autoTranslateChat) {
+      translateBubble();
+    } else {
+      bubble.title = '点击翻译私信';
+      bubble.style.cursor = 'pointer';
+      bubble.addEventListener('click', () => translateBubble(), { once: true });
+    }
+  }
+
+  function scanLinkedInDom(rootNode = document) {
+    if (!currentSettings.enabled) return;
+
+    const selector = TEXT_CONTAINER_SELECTORS.join(', ');
+    rootNode.querySelectorAll(selector).forEach((el) => {
+      attachTranslatorToContainer(el);
+    });
+
+    rootNode.querySelectorAll(CHAT_BUBBLE_SELECTOR).forEach((bubble) => {
+      attachChatBubbleTranslator(bubble);
+    });
+
+    rootNode.querySelectorAll(COMPOSER_SELECTOR).forEach((editor) => {
+      attachComposerButton(editor);
+    });
+  }
+
+  function scheduleScan() {
+    if (scanTimer) clearTimeout(scanTimer);
+    scanTimer = setTimeout(() => {
+      scanLinkedInDom(document);
+    }, 250);
+  }
+
+  function initObservers() {
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting || !currentSettings.autoTranslateFeed) return;
+            const actionRow = entry.target;
+            const btn = actionRow.querySelector('.lt-translate-btn');
+            const container = actionRow.previousElementSibling;
+            intersectionObserver.unobserve(actionRow);
+            if (btn && container && !actionRow.nextElementSibling?.classList.contains('lt-result-box')) {
+              handleTranslateClick(container, btn, actionRow);
+            }
+          });
+        },
+        { rootMargin: '120px 0px' }
+      );
+    }
+
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      const mutObserver = new MutationObserver(() => scheduleScan());
+      mutObserver.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  async function loadSettings() {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
+      try {
+        const data = await chrome.storage.sync.get(STORAGE_KEYS.SETTINGS);
+        currentSettings = { ...DEFAULT_SETTINGS, ...(data[STORAGE_KEYS.SETTINGS] || {}) };
+      } catch (_err) {
+        currentSettings = { ...DEFAULT_SETTINGS };
+      }
+    }
+  }
+
+  async function init() {
+    await loadSettings();
+    initObservers();
+    scanLinkedInDom(document);
+
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName === 'sync' && changes[STORAGE_KEYS.SETTINGS]) {
+          currentSettings = {
+            ...DEFAULT_SETTINGS,
+            ...(changes[STORAGE_KEYS.SETTINGS].newValue || {})
+          };
+          document.querySelectorAll('.lt-composer-btn').forEach((btn) => {
+            if (!btn.disabled) {
+              btn.textContent = `译→${(currentSettings.inputTargetLang || 'en').toUpperCase()}`;
+            }
+          });
+          if (currentSettings.enabled) {
+            scheduleScan();
+          }
+        }
+      });
+    }
+  }
+
+  const exported = {
+    isMeaningfulText,
+    extractCleanText,
+    translateTextPipeline,
+    attachTranslatorToContainer,
+    attachComposerButton,
+    scanLinkedInDom,
+    replaceComposerContent,
+    setSettingsForTest(next) {
+      currentSettings = { ...DEFAULT_SETTINGS, ...next };
+    }
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = exported;
+  } else if (typeof document !== 'undefined') {
+    init();
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

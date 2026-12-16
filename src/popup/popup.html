@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>领英双语翻译助手</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="lt-popup">
+      <div class="lt-header">
+        <div class="lt-title-group">
+          <span class="lt-logo">译</span>
+          <span class="lt-title">领英翻译助手</span>
+          <span class="lt-version" id="ltVersion">v0.1.0</span>
+        </div>
+        <label class="lt-switch-label" for="enabledToggle">
+          <input type="checkbox" id="enabledToggle" />
+          <span>启用</span>
+        </label>
+      </div>
+
+      <div class="lt-row">
+        <label class="lt-label" for="targetLang">阅读译为</label>
+        <select class="lt-control" id="targetLang"></select>
+      </div>
+
+      <div class="lt-row">
+        <label class="lt-label" for="inputTargetLang">输入译为</label>
+        <select class="lt-control" id="inputTargetLang"></select>
+      </div>
+
+      <div class="lt-row">
+        <label class="lt-label" for="engineSelect">翻译引擎</label>
+        <select class="lt-control" id="engineSelect">
+          <option value="auto">自动 (Chrome 本地优先 → Google)</option>
+          <option value="google">Google 翻译 (免密钥)</option>
+          <option value="openai">AI 大模型 (OpenAI 兼容)</option>
+        </select>
+      </div>
+
+      <div class="lt-row lt-checks-row">
+        <label class="lt-check-item" for="autoTranslateChat">
+          <input type="checkbox" id="autoTranslateChat" />
+          <span>私信自动双语</span>
+        </label>
+        <label class="lt-check-item" for="autoTranslateFeed">
+          <input type="checkbox" id="autoTranslateFeed" />
+          <span>动态流自动译</span>
+        </label>
+      </div>
+
+      <div class="lt-openai-box" id="openaiBox" hidden>
+        <div class="lt-row">
+          <label class="lt-label" for="openaiBaseUrl">API 地址</label>
+          <input class="lt-control" id="openaiBaseUrl" type="text" placeholder="https://api.openai.com/v1" />
+        </div>
+        <div class="lt-row">
+          <label class="lt-label" for="openaiApiKey">API Key</label>
+          <input class="lt-control" id="openaiApiKey" type="password" placeholder="sk-..." />
+        </div>
+        <div class="lt-row">
+          <label class="lt-label" for="openaiModel">模型名称</label>
+          <input class="lt-control" id="openaiModel" type="text" placeholder="gpt-4o-mini" />
+        </div>
+      </div>
+
+      <div class="lt-footer">
+        <span class="lt-status" id="saveStatus">配置自动保存 · 输入框按 Alt+T 翻译</span>
+        <button type="button" class="lt-btn" id="clearCacheBtn">清缓存</button>
+      </div>
+    </div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

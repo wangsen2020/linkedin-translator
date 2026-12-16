@@ -1,0 +1,14 @@
+{
+  "name": "linkedin-translator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "In-place bilingual & input translator Chrome extension for LinkedIn",
+  "scripts": {
+    "test": "vitest run",
+    "pack": "node scripts/pack.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.1",
+    "vitest": "^2.1.8"
+  }
+}
