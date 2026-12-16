@@ -64,6 +64,41 @@
   margin: 6px 0 4px 0;
 }
 
+.lt-composer-detected {
+  margin-right: 8px;
+  font-size: 11px;
+  color: #666666;
+}
+
+.lt-composer-lang {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid #d1d5db;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #1d2226;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.lt-composer-preview-actions {
+  display: flex;
+  align-items: center;
+}
+
+.lt-composer-apply-btn + .lt-composer-apply-btn {
+  margin-left: 6px;
+}
+
+.lt-composer-bilingual-btn {
+  background: #ffffff;
+  color: #0a66c2;
+}
+
+.lt-composer-bilingual-btn:hover {
+  background: #eef3f8;
+}
+
 .lt-composer-btn {
   display: inline-flex;
   align-items: center;

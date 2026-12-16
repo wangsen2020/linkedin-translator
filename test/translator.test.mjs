@@ -138,8 +138,10 @@ describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
 
     expect(dom.window.document.querySelectorAll('.lt-action-row').length).toBe(1);
     expect(dom.window.document.querySelectorAll('.lt-composer-btn').length).toBe(1);
+    expect(dom.window.document.querySelectorAll('.lt-composer-lang').length).toBe(1);
+    expect(dom.window.document.querySelectorAll('.lt-composer-detected').length).toBe(1);
     expect(dom.window.document.querySelectorAll('.lt-composer-preview').length).toBe(1);
-    expect(dom.window.document.querySelectorAll('.lt-composer-apply-btn').length).toBe(1);
+    expect(dom.window.document.querySelectorAll('.lt-composer-apply-btn').length).toBe(2);
     expect(
       dom.window.document.querySelector('.msg-s-event-listitem__body').dataset.ltChatAttached
     ).toBe('1');

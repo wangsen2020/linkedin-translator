@@ -1,5 +1,6 @@
 (function (root) {
-  const { DEFAULT_SETTINGS, STORAGE_KEYS } = root.LTConstants || require('../shared/constants');
+  const { DEFAULT_SETTINGS, TARGET_LANGUAGES, STORAGE_KEYS } =
+    root.LTConstants || require('../shared/constants');
   const { getCachedTranslation, setCachedTranslation } = root.LTCache || require('../shared/cache');
   const { detectLanguageLocal, translateWithChromeLocal } =
     root.LTLocalAI || require('../shared/local-ai');
@@ -329,12 +330,37 @@
     }
   }
 
+  function detectSourceLabel(text) {
+    const cleaned = String(text || '').trim();
+    if (!cleaned) return '';
+    if (/[\u3040-\u30ff]/.test(cleaned)) return '日语';
+    if (/[\uac00-\ud7af]/.test(cleaned)) return '韩语';
+    if (/[\u4e00-\u9fff]/.test(cleaned)) return '中文';
+    if (/[A-Za-z]/.test(cleaned)) return '英文';
+    return '其他';
+  }
+
   function attachComposerButton(editor) {
     if (!editor || editor.dataset.ltEditor === '1') return;
     editor.dataset.ltEditor = '1';
 
     const bar = document.createElement('div');
     bar.className = 'lt-composer-bar';
+
+    const detectedBadge = document.createElement('span');
+    detectedBadge.className = 'lt-composer-detected';
+    detectedBadge.textContent = '识别: 待输入';
+
+    const langSelect = document.createElement('select');
+    langSelect.className = 'lt-composer-lang';
+    langSelect.title = '选择输入翻译目标语言';
+    (TARGET_LANGUAGES || []).forEach((lang) => {
+      const opt = document.createElement('option');
+      opt.value = lang.code;
+      opt.textContent = lang.label;
+      langSelect.appendChild(opt);
+    });
+    langSelect.value = currentSettings.inputTargetLang || 'en';
 
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -355,6 +381,9 @@
     const previewMeta = document.createElement('span');
     previewMeta.textContent = '实时译文预览';
 
+    const previewActions = document.createElement('div');
+    previewActions.className = 'lt-composer-preview-actions';
+
     const applyBtn = document.createElement('button');
     applyBtn.type = 'button';
     applyBtn.className = 'lt-composer-apply-btn';
@@ -369,8 +398,25 @@
       }
     });
 
+    const bilingualBtn = document.createElement('button');
+    bilingualBtn.type = 'button';
+    bilingualBtn.className = 'lt-composer-apply-btn lt-composer-bilingual-btn';
+    bilingualBtn.textContent = '填入双语';
+    bilingualBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const original = (editor.innerText || editor.textContent || '').trim();
+      const translated = previewTextEl.textContent.trim();
+      if (original && translated) {
+        replaceComposerContent(editor, `${original}\n\n${translated}`);
+        previewBox.style.display = 'none';
+      }
+    });
+
+    previewActions.appendChild(applyBtn);
+    previewActions.appendChild(bilingualBtn);
     previewFooter.appendChild(previewMeta);
-    previewFooter.appendChild(applyBtn);
+    previewFooter.appendChild(previewActions);
     previewBox.appendChild(previewTextEl);
     previewBox.appendChild(previewFooter);
 
@@ -380,6 +426,9 @@
 
     async function runLivePreview() {
       const rawText = (editor.innerText || editor.textContent || '').trim();
+      const srcLabel = detectSourceLabel(rawText);
+      detectedBadge.textContent = srcLabel ? `识别: ${srcLabel} →` : '识别: 待输入';
+
       const targetLang = currentSettings.inputTargetLang || 'en';
       if (!rawText || rawText.length < 2 || isLikelyTargetLanguage(rawText, targetLang)) {
         previewBox.style.display = 'none';
@@ -389,7 +438,7 @@
       const seq = ++latestSeq;
       previewBox.style.display = 'block';
       previewTextEl.textContent = '实时翻译中...';
-      applyBtn.style.display = 'none';
+      previewActions.style.display = 'none';
 
       try {
         const result = await translateTextPipeline(rawText, targetLang, currentSettings);
@@ -400,19 +449,28 @@
         }
         previewTextEl.textContent = result.translatedText;
         previewMeta.textContent = `实时预览 · ${formatEngineLabel(result.usedEngine)}`;
-        applyBtn.style.display = 'inline-block';
+        previewActions.style.display = 'flex';
       } catch (err) {
         if (seq !== latestSeq) return;
         previewTextEl.textContent = `实时翻译失败: ${err.message || '请重试'}`;
-        applyBtn.style.display = 'none';
+        previewActions.style.display = 'none';
       }
     }
 
     function scheduleLivePreview() {
       if (isComposing) return;
       if (liveTimer) clearTimeout(liveTimer);
-      liveTimer = setTimeout(runLivePreview, 550);
+      liveTimer = setTimeout(runLivePreview, 350);
     }
+
+    langSelect.addEventListener('change', () => {
+      currentSettings.inputTargetLang = langSelect.value;
+      btn.textContent = `译→${langSelect.value.toUpperCase()}`;
+      if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
+        chrome.storage.sync.set({ [STORAGE_KEYS.SETTINGS]: currentSettings }).catch(() => {});
+      }
+      scheduleLivePreview();
+    });
 
     editor.addEventListener('compositionstart', () => {
       isComposing = true;
@@ -436,6 +494,8 @@
       }
     });
 
+    bar.appendChild(detectedBadge);
+    bar.appendChild(langSelect);
     bar.appendChild(btn);
     editor.insertAdjacentElement('afterend', bar);
     bar.insertAdjacentElement('afterend', previewBox);
