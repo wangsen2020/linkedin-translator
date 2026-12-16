@@ -69,10 +69,10 @@ describe('Background Translation Engines', () => {
 });
 
 describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
-  it('injects translate button on feed post, chat bubble, and composer without duplicating', () => {
+  it('injects translate button on feed post (2026 expandable-text-box & legacy), chat bubble, and composer without duplicating', () => {
     const dom = new JSDOM(`
-      <div class="feed-shared-update-v2__description">
-        <div class="update-components-text">Excited to announce our new open-source AI release!</div>
+      <div>
+        <p><span data-testid="expandable-text-box">Are your teams ready for skills mastery? O'Reilly provides structured learning paths.</span></p>
       </div>
       <div class="msg-s-event-listitem__message-bubble">
         <p class="msg-s-event-listitem__body">Hi there, let us sync tomorrow.</p>

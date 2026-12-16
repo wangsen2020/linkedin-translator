@@ -4,6 +4,7 @@
   const { translateWithChromeLocal } = root.LTLocalAI || require('../shared/local-ai');
 
   const TEXT_CONTAINER_SELECTORS = [
+    '[data-testid="expandable-text-box"]',
     '.feed-shared-update-v2__description .update-components-text',
     '.update-components-text.relative',
     '[data-test-id="main-feed-activity-card__commentary"]',
@@ -30,7 +31,9 @@
   function extractCleanText(el) {
     if (!el) return '';
     const clone = el.cloneNode(true);
-    clone.querySelectorAll('.lt-action-row, .lt-result-box, .visually-hidden').forEach((n) => n.remove());
+    clone
+      .querySelectorAll('.lt-action-row, .lt-result-box, .visually-hidden, [data-testid="expandable-text-button"]')
+      .forEach((n) => n.remove());
     return (clone.innerText || clone.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
   }
 
@@ -168,7 +171,12 @@
     });
 
     actionRow.appendChild(btn);
-    container.insertAdjacentElement('afterend', actionRow);
+    actionRow._ltContainer = container;
+    const anchor =
+      container.tagName === 'SPAN' && container.parentElement?.tagName === 'P'
+        ? container.parentElement
+        : container;
+    anchor.insertAdjacentElement('afterend', actionRow);
 
     if (currentSettings.autoTranslateFeed && intersectionObserver) {
       intersectionObserver.observe(actionRow);
@@ -329,7 +337,7 @@
             if (!entry.isIntersecting || !currentSettings.autoTranslateFeed) return;
             const actionRow = entry.target;
             const btn = actionRow.querySelector('.lt-translate-btn');
-            const container = actionRow.previousElementSibling;
+            const container = actionRow._ltContainer || actionRow.previousElementSibling;
             intersectionObserver.unobserve(actionRow);
             if (btn && container && !actionRow.nextElementSibling?.classList.contains('lt-result-box')) {
               handleTranslateClick(container, btn, actionRow);
