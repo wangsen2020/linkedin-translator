@@ -77,7 +77,9 @@ export function fitTextInBox(measure, text, boxW, boxH, opts = {}) {
   const minFont = opts.minFont ?? 8;
   const lineHeight = opts.lineHeight ?? 1.2;
 
-  const startFont = Math.max(minFont, Math.floor(Math.min(maxFont, boxH * 0.85)));
+  const startFont = opts.preferredFont
+    ? Math.max(minFont, Math.min(maxFont, Math.round(opts.preferredFont)))
+    : Math.max(minFont, Math.floor(Math.min(maxFont, boxH * 0.85)));
   const safeW = Math.max(8, boxW);
   const safeH = Math.max(minFont * lineHeight, boxH);
 
@@ -96,13 +98,117 @@ export function fitTextInBox(measure, text, boxW, boxH, opts = {}) {
   };
 }
 
+function medianNumber(values) {
+  if (!values || values.length === 0) return 0;
+  const sorted = values.slice().sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+}
+
+/**
+ * Compute upscaling factor (1..3) so low-resolution images are upscaled for clearer Tesseract OCR.
+ *
+ * @param {number} width
+ * @param {number} height
+ * @returns {number}
+ */
+export function computeOcrScale(width, height) {
+  const maxDim = Math.max(width || 0, height || 0);
+  if (maxDim > 0 && maxDim < 1100) {
+    return Math.min(3, Math.max(1, Math.ceil(1200 / maxDim)));
+  }
+  return 1;
+}
+
+function scaleBbox(bbox, scale) {
+  if (!bbox) return bbox;
+  return {
+    x0: bbox.x0 / scale,
+    y0: bbox.y0 / scale,
+    x1: bbox.x1 / scale,
+    y1: bbox.y1 / scale
+  };
+}
+
+/**
+ * Scale Tesseract block/paragraph/line/word bounding boxes back to original image coordinates.
+ *
+ * @param {Array} blocks
+ * @param {number} scale
+ * @returns {Array}
+ */
+export function scaleBlocks(blocks, scale) {
+  if (!scale || scale === 1) return blocks || [];
+  return (blocks || []).map((block) => ({
+    ...block,
+    bbox: scaleBbox(block.bbox, scale),
+    paragraphs: (block.paragraphs || []).map((para) => ({
+      ...para,
+      bbox: scaleBbox(para.bbox, scale),
+      lines: (para.lines || []).map((line) => ({
+        ...line,
+        bbox: scaleBbox(line.bbox, scale),
+        words: (line.words || []).map((word) => ({
+          ...word,
+          bbox: scaleBbox(word.bbox, scale)
+        }))
+      }))
+    }))
+  }));
+}
+
+/**
+ * Remove low-confidence single-character junk tokens and outlier-height border artifacts from OCR words.
+ *
+ * @param {Array} words
+ * @returns {Array}
+ */
+export function filterNoiseWords(words) {
+  const cleaned = (words || []).filter((w) => {
+    if (!w || !w.bbox) return false;
+    const text = String(w.text || '').trim();
+    if (!text) return false;
+    if (text.length === 1 && !/^[aAI0-9]$/.test(text) && (typeof w.confidence === 'number' ? w.confidence : 0) < 75) {
+      return false;
+    }
+    return true;
+  });
+
+  if (cleaned.length < 2) return cleaned;
+
+  const medH = medianNumber(cleaned.map((w) => Math.max(0, w.bbox.y1 - w.bbox.y0)));
+  if (medH <= 0) return cleaned;
+
+  return cleaned.filter((w) => {
+    const h = w.bbox.y1 - w.bbox.y0;
+    return h >= 3 && h <= medH * 2.2;
+  });
+}
+
+/**
+ * Compute target Chinese font size matching the detected ink height / word bbox height.
+ *
+ * @param {{ inkHeight?: number, medianWordHeight?: number, bboxH?: number }} metrics
+ * @returns {number}
+ */
+export function computeMatchedFontSize({ inkHeight = 0, medianWordHeight = 0, bboxH = 0 } = {}) {
+  const target =
+    inkHeight >= 6
+      ? Math.round(inkHeight * 1.08)
+      : Math.round((medianWordHeight || bboxH || 14) * 0.85);
+  const cap = Math.max(
+    12,
+    Math.round(Math.min((bboxH || 20) * 1.15, (medianWordHeight || bboxH || 20) * 1.25))
+  );
+  return Math.max(10, Math.min(cap, target));
+}
+
 /**
  * Split a line's words into horizontal sub-groups when adjacent words have a wide gap
  * (e.g. two columns on the same horizontal row).
  *
  * @param {Array<{ text: string, bbox: { x0: number, y0: number, x1: number, y1: number }, confidence?: number }>} words
  * @param {number} lineHeight
- * @returns {Array<{ text: string, bbox: { x0: number, y0: number, x1: number, y1: number }, words: Array }>}
+ * @returns {Array<{ text: string, bbox: { x0: number, y0: number, x1: number, y1: number }, words: Array, medianWordHeight: number }>}
  */
 export function splitLineByGaps(words, lineHeight) {
   const valid = (words || [])
@@ -112,7 +218,7 @@ export function splitLineByGaps(words, lineHeight) {
 
   if (valid.length === 0) return [];
 
-  const gapThreshold = Math.max((lineHeight || 16) * 1.5, 20);
+  const gapThreshold = Math.max((lineHeight || 16) * 2.0, 24);
   const groups = [];
   let curGroup = [valid[0]];
 
@@ -139,7 +245,8 @@ export function splitLineByGaps(words, lineHeight) {
       x1: Math.max(...group.map((w) => w.bbox.x1)),
       y1: Math.max(...group.map((w) => w.bbox.y1))
     },
-    words: group
+    words: group,
+    medianWordHeight: medianNumber(group.map((w) => Math.max(1, w.bbox.y1 - w.bbox.y0)))
   }));
 }
 

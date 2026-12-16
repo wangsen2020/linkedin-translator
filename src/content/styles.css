@@ -271,10 +271,66 @@
   color: #0a66c2;
 }
 
+.lt-img-compare-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lt-img-compare-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: 8px;
+}
+
+.lt-img-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 7px;
+  margin-left: 4px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  background: #f8fafc;
+  color: #1f2937;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lt-img-tool-btn:first-child {
+  margin-left: 0;
+}
+
+.lt-img-tool-btn:hover {
+  border-color: #0a66c2;
+  color: #0a66c2;
+  background: #eef6ff;
+}
+
+.lt-img-zoom-label {
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lt-img-compare-actions .lt-img-popover-close {
+  margin-left: 6px;
+}
+
 .lt-img-compare-stage {
   position: relative;
   overflow: hidden;
   border-radius: 4px;
+  background: #f3f4f6;
+  cursor: grab;
+  user-select: none;
+}
+
+.lt-img-compare-stage.lt-is-dragging {
+  cursor: grabbing;
 }
 
 .lt-img-compare-bg {
@@ -282,5 +338,50 @@
   width: 100%;
   height: auto;
   user-select: none;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.lt-img-compare-popover.lt-img-compare-fullscreen {
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+  border: none;
+  padding: 10px 14px;
+  background: rgba(15, 23, 42, 0.94);
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.lt-img-compare-fullscreen .lt-img-compare-header {
+  color: #f8fafc;
+}
+
+.lt-img-compare-fullscreen .lt-img-tool-btn {
+  border-color: rgba(148, 163, 184, 0.45);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+}
+
+.lt-img-compare-fullscreen .lt-img-tool-btn:hover {
+  border-color: #60a5fa;
+  color: #93c5fd;
+  background: rgba(30, 41, 59, 1);
+}
+
+.lt-img-compare-fullscreen .lt-img-popover-close {
+  color: #e2e8f0;
+}
+
+.lt-img-compare-fullscreen .lt-img-popover-close:hover {
+  color: #ffffff;
+}
+
+.lt-img-compare-fullscreen .lt-img-compare-stage {
+  flex: 1 1 auto;
+  background: transparent;
 }
 

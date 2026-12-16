@@ -13,7 +13,15 @@ import {
   translateImageWithVision,
   translateImageLocalOCR
 } from '../src/background/service-worker.js';
-import { wrapText, fitTextInBox, splitLineByGaps } from '../src/offscreen/text-layout.js';
+import {
+  wrapText,
+  fitTextInBox,
+  splitLineByGaps,
+  computeOcrScale,
+  scaleBlocks,
+  filterNoiseWords,
+  computeMatchedFontSize
+} from '../src/offscreen/text-layout.js';
 
 describe('Cache & Local AI', () => {
   beforeEach(() => {
@@ -216,6 +224,52 @@ describe('Offscreen Text Layout', () => {
     );
     expect(oneCol.length).toBe(1);
     expect(oneCol[0].text).toBe('All that fear.');
+    expect(oneCol[0].medianWordHeight).toBe(20);
+  });
+
+  it('computes OCR scale factor, scales blocks back, filters noise words, and matches glyph font size', () => {
+    expect(computeOcrScale(400, 400)).toBe(3);
+    expect(computeOcrScale(800, 600)).toBe(2);
+    expect(computeOcrScale(1400, 900)).toBe(1);
+
+    const scaled = scaleBlocks(
+      [
+        {
+          bbox: { x0: 30, y0: 60, x1: 300, y1: 120 },
+          paragraphs: [
+            {
+              bbox: { x0: 30, y0: 60, x1: 300, y1: 120 },
+              lines: [
+                {
+                  bbox: { x0: 30, y0: 60, x1: 300, y1: 120 },
+                  words: [{ text: 'Hello', bbox: { x0: 30, y0: 60, x1: 150, y1: 120 }, confidence: 92 }]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      3
+    );
+    expect(scaled[0].bbox).toEqual({ x0: 10, y0: 20, x1: 100, y1: 40 });
+    expect(scaled[0].paragraphs[0].lines[0].words[0].bbox).toEqual({ x0: 10, y0: 20, x1: 50, y1: 40 });
+
+    const filtered = filterNoiseWords([
+      { text: 'Proud', bbox: { x0: 10, y0: 10, x1: 60, y1: 30 }, confidence: 94 },
+      { text: 'to', bbox: { x0: 66, y0: 12, x1: 86, y1: 30 }, confidence: 91 },
+      { text: 'J', bbox: { x0: 95, y0: 10, x1: 105, y1: 30 }, confidence: 48 },
+      { text: '|', bbox: { x0: 110, y0: 2, x1: 115, y1: 80 }, confidence: 82 }
+    ]);
+    expect(filtered.map((w) => w.text)).toEqual(['Proud', 'to']);
+
+    const matched = computeMatchedFontSize({ inkHeight: 20, medianWordHeight: 22, bboxH: 24 });
+    expect(matched).toBe(22);
+
+    const fitted = fitTextInBox(fakeMeasure, '你好世界', 200, 26, {
+      preferredFont: 22,
+      maxFont: 24
+    });
+    expect(fitted.fontSize).toBe(22);
   });
 });
 

@@ -593,6 +593,7 @@
   let floatingComparePopover = null;
   let activeHoverImg = null;
   let hideImgBtnTimer = null;
+  let compareCleanup = null;
 
   function pickBestImageUrl(img) {
     if (!img) return '';
@@ -620,6 +621,11 @@
 
   function renderSideBySideImageOverlay(img, data) {
     if (!document.body) return;
+    if (typeof compareCleanup === 'function') {
+      compareCleanup();
+      compareCleanup = null;
+    }
+
     if (!floatingComparePopover) {
       floatingComparePopover = document.createElement('div');
       floatingComparePopover.className = 'lt-img-compare-popover';
@@ -628,13 +634,20 @@
       document.addEventListener('click', (e) => {
         if (
           floatingComparePopover.style.display === 'block' &&
+          !floatingComparePopover.classList.contains('lt-img-compare-fullscreen') &&
           !floatingComparePopover.contains(e.target) &&
           e.target !== floatingImgBtn
         ) {
           floatingComparePopover.style.display = 'none';
+          if (typeof compareCleanup === 'function') {
+            compareCleanup();
+            compareCleanup = null;
+          }
         }
       });
     }
+
+    floatingComparePopover.classList.remove('lt-img-compare-fullscreen');
 
     const r = img.getBoundingClientRect();
     const vw = window.innerWidth || 1280;
@@ -652,21 +665,60 @@
       stageW = stageH / aspect;
     }
 
+    const popW = stageW + 16;
+    const popH = stageH + 44;
+    const popLeft = Math.round(
+      r.right + 12 + popW <= vw - 8 ? r.right + 12 : Math.max(12, vw - popW - 12)
+    );
+    const popTop = Math.round(Math.max(12, Math.min(r.top, vh - popH - 12)));
+
     floatingComparePopover.innerHTML = '';
 
     const header = document.createElement('div');
     header.className = 'lt-img-compare-header';
     const titleSpan = document.createElement('span');
+    titleSpan.className = 'lt-img-compare-title';
     titleSpan.textContent = '译图对照（中文已合成到图片）';
+
+    const actions = document.createElement('div');
+    actions.className = 'lt-img-compare-actions';
+
+    const zoomOutBtn = document.createElement('button');
+    zoomOutBtn.type = 'button';
+    zoomOutBtn.className = 'lt-img-tool-btn';
+    zoomOutBtn.title = '缩小';
+    zoomOutBtn.textContent = '−';
+
+    const zoomLabelBtn = document.createElement('button');
+    zoomLabelBtn.type = 'button';
+    zoomLabelBtn.className = 'lt-img-tool-btn lt-img-zoom-label';
+    zoomLabelBtn.title = '点击重置缩放与位置';
+    zoomLabelBtn.textContent = '100%';
+
+    const zoomInBtn = document.createElement('button');
+    zoomInBtn.type = 'button';
+    zoomInBtn.className = 'lt-img-tool-btn';
+    zoomInBtn.title = '放大';
+    zoomInBtn.textContent = '+';
+
+    const fullBtn = document.createElement('button');
+    fullBtn.type = 'button';
+    fullBtn.className = 'lt-img-tool-btn lt-img-fullscreen-btn';
+    fullBtn.textContent = '全屏';
+
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'lt-img-popover-close';
     closeBtn.textContent = '×';
-    closeBtn.addEventListener('click', () => {
-      floatingComparePopover.style.display = 'none';
-    });
+
+    actions.appendChild(zoomOutBtn);
+    actions.appendChild(zoomLabelBtn);
+    actions.appendChild(zoomInBtn);
+    actions.appendChild(fullBtn);
+    actions.appendChild(closeBtn);
+
     header.appendChild(titleSpan);
-    header.appendChild(closeBtn);
+    header.appendChild(actions);
 
     const stage = document.createElement('div');
     stage.className = 'lt-img-compare-stage';
@@ -675,6 +727,7 @@
 
     const bgImg = document.createElement('img');
     bgImg.className = 'lt-img-compare-bg';
+    bgImg.draggable = false;
     bgImg.src = data.composedDataUrl || data.cleanedDataUrl || pickBestImageUrl(img);
     bgImg.style.width = `${Math.round(stageW)}px`;
     bgImg.style.height = `${Math.round(stageH)}px`;
@@ -683,14 +736,166 @@
     floatingComparePopover.appendChild(header);
     floatingComparePopover.appendChild(stage);
     floatingComparePopover.style.display = 'block';
+    floatingComparePopover.style.left = `${popLeft}px`;
+    floatingComparePopover.style.top = `${popTop}px`;
 
-    const popW = stageW + 16;
-    const popH = stageH + 44;
-    const left =
-      r.right + 12 + popW <= vw - 8 ? r.right + 12 : Math.max(12, vw - popW - 12);
-    const top = Math.max(12, Math.min(r.top, vh - popH - 12));
-    floatingComparePopover.style.left = `${Math.round(left)}px`;
-    floatingComparePopover.style.top = `${Math.round(top)}px`;
+    let scale = 1;
+    let tx = 0;
+    let ty = 0;
+    let isFullscreen = false;
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let dragOriginX = 0;
+    let dragOriginY = 0;
+    let fsW = stageW;
+    let fsH = stageH;
+
+    const applyTransform = () => {
+      bgImg.style.transform = `translate(${Math.round(tx)}px, ${Math.round(ty)}px) scale(${scale})`;
+      zoomLabelBtn.textContent = `${Math.round(scale * 100)}%`;
+    };
+
+    const resetView = () => {
+      scale = 1;
+      if (isFullscreen) {
+        const curVw = window.innerWidth || 1280;
+        const curVh = window.innerHeight || 800;
+        tx = Math.round((curVw - 28 - fsW) / 2);
+        ty = Math.round((curVh - 48 - fsH) / 2);
+      } else {
+        tx = 0;
+        ty = 0;
+      }
+      applyTransform();
+    };
+
+    const zoomAt = (factor, clientX, clientY) => {
+      const prevScale = scale;
+      const nextScale = Math.min(6, Math.max(0.5, prevScale * factor));
+      if (Math.abs(nextScale - prevScale) < 1e-4) return;
+      const stageRect = stage.getBoundingClientRect();
+      const cx =
+        typeof clientX === 'number' ? clientX - stageRect.left : (stageRect.width || stageW) / 2;
+      const cy =
+        typeof clientY === 'number' ? clientY - stageRect.top : (stageRect.height || stageH) / 2;
+      const ratio = nextScale / prevScale;
+      tx = cx - (cx - tx) * ratio;
+      ty = cy - (cy - ty) * ratio;
+      scale = nextScale;
+      applyTransform();
+    };
+
+    const setFullscreen = (nextFs) => {
+      isFullscreen = Boolean(nextFs);
+      if (isFullscreen) {
+        floatingComparePopover.classList.add('lt-img-compare-fullscreen');
+        floatingComparePopover.style.left = '';
+        floatingComparePopover.style.top = '';
+        const curVw = window.innerWidth || 1280;
+        const curVh = window.innerHeight || 800;
+        const fitW = Math.max(320, curVw - 48);
+        const fitH = Math.max(240, curVh - 80);
+        fsW = fitW;
+        fsH = fsW * aspect;
+        if (fsH > fitH) {
+          fsH = fitH;
+          fsW = fsH / aspect;
+        }
+        stage.style.width = '100%';
+        stage.style.height = 'calc(100vh - 48px)';
+        bgImg.style.width = `${Math.round(fsW)}px`;
+        bgImg.style.height = `${Math.round(fsH)}px`;
+        fullBtn.textContent = '退出全屏';
+        resetView();
+      } else {
+        floatingComparePopover.classList.remove('lt-img-compare-fullscreen');
+        floatingComparePopover.style.left = `${popLeft}px`;
+        floatingComparePopover.style.top = `${popTop}px`;
+        stage.style.width = `${Math.round(stageW)}px`;
+        stage.style.height = `${Math.round(stageH)}px`;
+        bgImg.style.width = `${Math.round(stageW)}px`;
+        bgImg.style.height = `${Math.round(stageH)}px`;
+        fullBtn.textContent = '全屏';
+        resetView();
+      }
+    };
+
+    const closeComparePopover = () => {
+      if (isFullscreen) {
+        setFullscreen(false);
+      }
+      floatingComparePopover.style.display = 'none';
+      if (typeof compareCleanup === 'function') {
+        compareCleanup();
+        compareCleanup = null;
+      }
+    };
+
+    const onWheel = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      zoomAt(factor, e.clientX, e.clientY);
+    };
+
+    const onMouseDown = (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      isDragging = true;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      dragOriginX = tx;
+      dragOriginY = ty;
+      stage.classList.add('lt-is-dragging');
+    };
+
+    const onMouseMove = (e) => {
+      if (!isDragging) return;
+      tx = dragOriginX + (e.clientX - dragStartX);
+      ty = dragOriginY + (e.clientY - dragStartY);
+      applyTransform();
+    };
+
+    const onMouseUp = () => {
+      if (!isDragging) return;
+      isDragging = false;
+      stage.classList.remove('lt-is-dragging');
+    };
+
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (!floatingComparePopover || floatingComparePopover.style.display !== 'block') return;
+      if (isFullscreen) {
+        setFullscreen(false);
+      } else {
+        closeComparePopover();
+      }
+    };
+
+    zoomOutBtn.addEventListener('click', () => zoomAt(1 / 1.2));
+    zoomInBtn.addEventListener('click', () => zoomAt(1.2));
+    zoomLabelBtn.addEventListener('click', resetView);
+    fullBtn.addEventListener('click', () => setFullscreen(!isFullscreen));
+    closeBtn.addEventListener('click', closeComparePopover);
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    stage.addEventListener('mousedown', onMouseDown);
+    stage.addEventListener('dblclick', resetView);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('keydown', onKeyDown);
+
+    compareCleanup = () => {
+      stage.removeEventListener('wheel', onWheel);
+      stage.removeEventListener('mousedown', onMouseDown);
+      stage.removeEventListener('dblclick', resetView);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('keydown', onKeyDown);
+      stage.classList.remove('lt-is-dragging');
+    };
+
+    applyTransform();
   }
 
   function positionFloatingImgBtn() {

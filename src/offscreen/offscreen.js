@@ -1,5 +1,12 @@
 import Tesseract from '../../vendor/tesseract/tesseract.esm.min.js';
-import { fitTextInBox, splitLineByGaps } from './text-layout.js';
+import {
+  computeMatchedFontSize,
+  computeOcrScale,
+  filterNoiseWords,
+  fitTextInBox,
+  scaleBlocks,
+  splitLineByGaps
+} from './text-layout.js';
 
 const { createWorker } = Tesseract;
 
@@ -48,21 +55,28 @@ function extractCleanLineRegions(blocks, imgW, imgH) {
         const lineBbox = line.bbox;
         if (!lineBbox) return;
         const lineH = Math.max(1, lineBbox.y1 - lineBbox.y0);
-        const rawWords = (line.words || []).filter((w) => w && w.bbox);
+        const rawWords = filterNoiseWords(line.words || []);
 
         const subGroups =
           rawWords.length > 0
             ? splitLineByGaps(rawWords, lineH).map((g) => {
                 const confs = g.words.map((w) => (typeof w.confidence === 'number' ? w.confidence : 0));
                 const avgConf = confs.reduce((s, c) => s + c, 0) / Math.max(1, confs.length);
-                return { text: g.text, bbox: g.bbox, confidence: avgConf, words: g.words };
+                return {
+                  text: g.text,
+                  bbox: g.bbox,
+                  confidence: avgConf,
+                  words: g.words,
+                  medianWordHeight: g.medianWordHeight
+                };
               })
             : [
                 {
                   text: String(line.text || ''),
                   bbox: lineBbox,
                   confidence: typeof line.confidence === 'number' ? line.confidence : 0,
-                  words: []
+                  words: [],
+                  medianWordHeight: lineH
                 }
               ];
 
@@ -98,6 +112,7 @@ function extractCleanLineRegions(blocks, imgW, imgH) {
           regions.push({
             text: rawText,
             confidence: group.confidence,
+            medianWordHeight: group.medianWordHeight || bboxH,
             bbox: {
               x0: bbox.x0,
               y0: bbox.y0,
@@ -181,8 +196,52 @@ function sampleTextColor(ctx, rects, bgRgb, imgW, imgH) {
   return `rgb(${tr},${tg},${tb})`;
 }
 
+function measureInkMetrics(ctx, rects, bgRgb, imgW, imgH) {
+  const [br, bg, bb] = bgRgb;
+  const wordInkHeights = [];
+  let inkPixels = 0;
+  let totalPixels = 0;
+
+  (rects || []).forEach((rect) => {
+    const sx = Math.max(0, Math.round(rect.x0));
+    const sy = Math.max(0, Math.round(rect.y0));
+    const sw = Math.max(1, Math.min(imgW - sx, Math.round(rect.x1 - rect.x0)));
+    const sh = Math.max(1, Math.min(imgH - sy, Math.round(rect.y1 - rect.y0)));
+    const data = ctx.getImageData(sx, sy, sw, sh).data;
+
+    let minRow = sh;
+    let maxRow = -1;
+    for (let y = 0; y < sh; y += 1) {
+      let rowHasInk = false;
+      for (let x = 0; x < sw; x += 1) {
+        const idx = (y * sw + x) * 4;
+        const dist = Math.hypot(data[idx] - br, data[idx + 1] - bg, data[idx + 2] - bb);
+        totalPixels += 1;
+        if (dist >= 48) {
+          inkPixels += 1;
+          rowHasInk = true;
+        }
+      }
+      if (rowHasInk) {
+        if (y < minRow) minRow = y;
+        if (y > maxRow) maxRow = y;
+      }
+    }
+
+    const wordInkH = maxRow >= minRow ? maxRow - minRow + 1 : 0;
+    if (wordInkH >= 4) {
+      wordInkHeights.push(wordInkH);
+    }
+  });
+
+  wordInkHeights.sort((a, b) => a - b);
+  const inkHeight = wordInkHeights.length > 0 ? wordInkHeights[Math.floor(wordInkHeights.length / 2)] : 0;
+  const isBold = totalPixels > 0 ? inkPixels / totalPixels >= 0.28 : true;
+  return { inkHeight, isBold };
+}
+
 /**
- * Sample text color before erasing, then erase each word bbox using top/bottom border gradient.
+ * Sample text color and glyph ink metrics before erasing, then erase each word bbox using top/bottom border gradient.
  */
 function buildInpaintedBackground(img, regions) {
   const w = img.naturalWidth;
@@ -193,15 +252,18 @@ function buildInpaintedBackground(img, regions) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0);
 
-  // Sample colors first before mutating canvas pixels
+  // Sample colors and glyph metrics first before mutating canvas pixels
   const prepared = regions.map((region) => {
     const [r1, g1, b1] = sampleRowColor(ctx, region.bbox.x0, region.bbox.x1, region.bbox.y0 - 2, w, h);
     const [r2, g2, b2] = sampleRowColor(ctx, region.bbox.x0, region.bbox.x1, region.bbox.y1 + 2, w, h);
     const bgAvg = [Math.round((r1 + r2) / 2), Math.round((g1 + g2) / 2), Math.round((b1 + b2) / 2)];
     region.textColor = sampleTextColor(ctx, region.eraseRects, bgAvg, w, h);
+    const { inkHeight, isBold } = measureInkMetrics(ctx, region.eraseRects, bgAvg, w, h);
+    region.inkHeight = inkHeight;
+    region.isBold = isBold;
 
+    const pad = Math.min(5, Math.max(2, Math.round((region.medianWordHeight || 14) * 0.14)));
     const eraseOps = region.eraseRects.map((rect) => {
-      const pad = 2;
       const x0 = Math.max(0, rect.x0 - pad);
       const y0 = Math.max(0, rect.y0 - pad);
       const x1 = Math.min(w, rect.x1 + pad);
@@ -237,35 +299,101 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
   ctx.drawImage(img, 0, 0);
 
   const fontFamily = '"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif';
+  const regionList = regions || [];
 
-  (regions || []).forEach((region) => {
+  regionList.forEach((region) => {
     if (!region.translatedText || !region.bbox) return;
-    const bboxW = Math.max(12, region.bbox.x1 - region.bbox.x0);
-    const bboxH = Math.max(12, region.bbox.y1 - region.bbox.y0);
+    const drawX = Math.max(2, Math.min(w - 14, Math.round(region.bbox.x0)));
+    const drawY = Math.max(2, Math.min(h - 14, Math.round(region.bbox.y0)));
+    const bboxW = Math.max(12, Math.min(Math.round(region.bbox.x1) - drawX, w - drawX - 4));
+    const bboxH = Math.max(12, Math.min(Math.round(region.bbox.y1) - drawY, h - drawY - 4));
+
+    const targetFont = computeMatchedFontSize({
+      inkHeight: region.inkHeight,
+      medianWordHeight: region.medianWordHeight,
+      bboxH
+    });
+    const weight = region.isBold === false ? '600' : 'bold';
+
+    const midY = (region.bbox.y0 + region.bbox.y1) / 2;
+    const rightNeighbors = regionList.filter(
+      (other) =>
+        other !== region &&
+        other.bbox &&
+        Math.abs((other.bbox.y0 + other.bbox.y1) / 2 - midY) < bboxH * 0.7 &&
+        other.bbox.x0 > region.bbox.x1 - 4
+    );
+    const allowedW =
+      rightNeighbors.length === 0
+        ? Math.min(Math.round(bboxW * 1.18), w - drawX - 4)
+        : Math.min(
+            bboxW,
+            Math.max(12, Math.round(Math.min(...rightNeighbors.map((o) => o.bbox.x0)) - drawX - 4))
+          );
 
     const measure = (str, size) => {
-      ctx.font = `bold ${size}px ${fontFamily}`;
+      ctx.font = `${weight} ${size}px ${fontFamily}`;
       return ctx.measureText(str).width;
     };
 
-    const { fontSize, lines } = fitTextInBox(measure, region.translatedText, bboxW, bboxH, {
-      maxFont: Math.round(bboxH * 0.9)
-    });
+    const { fontSize, lines } = fitTextInBox(
+      measure,
+      region.translatedText,
+      allowedW,
+      Math.max(bboxH, Math.round(targetFont * 1.25)),
+      {
+        preferredFont: targetFont,
+        maxFont: Math.round(targetFont * 1.05)
+      }
+    );
 
-    ctx.font = `bold ${fontSize}px ${fontFamily}`;
+    ctx.font = `${weight} ${fontSize}px ${fontFamily}`;
     ctx.fillStyle = region.textColor || '#111111';
     ctx.textBaseline = 'top';
 
     const lineHeight = fontSize * 1.2;
     const totalH = lines.length * lineHeight;
-    const startY = Math.max(region.bbox.y0, region.bbox.y0 + (bboxH - totalH) / 2);
+    const startY = Math.max(drawY, drawY + (bboxH - totalH) / 2);
+    const clipH = Math.min(h - drawY + 2, Math.max(bboxH, totalH) + 4);
 
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(drawX - 2, drawY - 2, allowedW + 4, clipH);
+    ctx.clip();
     lines.forEach((lineText, idx) => {
-      ctx.fillText(lineText, region.bbox.x0, startY + idx * lineHeight);
+      ctx.fillText(lineText, drawX, startY + idx * lineHeight);
     });
+    ctx.restore();
   });
 
   return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+async function recognizeWithUpscale(worker, img, dataUrl) {
+  const scale = computeOcrScale(img.naturalWidth, img.naturalHeight);
+  if (scale <= 1) {
+    const { data } = await worker.recognize(dataUrl, {}, { blocks: true });
+    return { blocks: data?.blocks || [], scale: 1 };
+  }
+
+  const ocrCanvas = document.createElement('canvas');
+  ocrCanvas.width = Math.round(img.naturalWidth * scale);
+  ocrCanvas.height = Math.round(img.naturalHeight * scale);
+  const octx = ocrCanvas.getContext('2d');
+  octx.imageSmoothingEnabled = true;
+  octx.imageSmoothingQuality = 'high';
+  octx.drawImage(img, 0, 0, ocrCanvas.width, ocrCanvas.height);
+
+  let blocks = [];
+  try {
+    const { data } = await worker.recognize(ocrCanvas, {}, { blocks: true });
+    blocks = data?.blocks || [];
+  } catch {
+    const upscaledUrl = ocrCanvas.toDataURL('image/png');
+    const { data } = await worker.recognize(upscaledUrl, {}, { blocks: true });
+    blocks = data?.blocks || [];
+  }
+  return { blocks: scaleBlocks(blocks, scale), scale };
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -280,8 +408,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
 
       const [img, worker] = await Promise.all([loadImage(dataUrl), getOcrWorker()]);
-      const { data } = await worker.recognize(dataUrl, {}, { blocks: true });
-      const regions = extractCleanLineRegions(data?.blocks, img.naturalWidth, img.naturalHeight);
+      const { blocks } = await recognizeWithUpscale(worker, img, dataUrl);
+      const regions = extractCleanLineRegions(blocks, img.naturalWidth, img.naturalHeight);
 
       if (regions.length === 0) {
         sendResponse({ ok: false, error: '未在图片中识别到清晰可翻译文字' });
