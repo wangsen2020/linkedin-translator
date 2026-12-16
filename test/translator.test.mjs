@@ -133,6 +133,14 @@ describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
       )
     ).toBe(false);
 
+    const multilineDom = new JSDOM(
+      '<span data-testid="expandable-text-box">Line 1<br><br>Line 2<p>Paragraph 3</p><div>Block 4</div></span>'
+    );
+    const extracted = linkedin.extractCleanText(
+      multilineDom.window.document.querySelector('[data-testid="expandable-text-box"]')
+    );
+    expect(extracted).toBe('Line 1\n\nLine 2\nParagraph 3\nBlock 4');
+
     linkedin.scanLinkedInDom(dom.window.document);
     linkedin.scanLinkedInDom(dom.window.document); // second scan must not duplicate
 

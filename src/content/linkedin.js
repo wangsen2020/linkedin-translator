@@ -108,7 +108,28 @@
     clone
       .querySelectorAll('.lt-action-row, .lt-result-box, .visually-hidden, [data-testid="expandable-text-button"]')
       .forEach((n) => n.remove());
-    return (clone.innerText || clone.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+
+    // Detached nodes lose layout-based innerText line breaks, so materialize <br> and block tags explicitly.
+    clone.querySelectorAll('br').forEach((br) => {
+      br.replaceWith('\n');
+    });
+    clone.querySelectorAll('p, div, li, blockquote, h1, h2, h3, h4, h5, h6').forEach((block) => {
+      if (block.previousSibling) {
+        block.prepend('\n');
+      }
+      if (
+        block.nextSibling &&
+        !(block.nextSibling.nodeType === 1 && /^(P|DIV|LI|BLOCKQUOTE|H[1-6])$/.test(block.nextSibling.tagName))
+      ) {
+        block.append('\n');
+      }
+    });
+
+    return (clone.textContent || '')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n[ \t]+/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
   }
 
   async function requestBackgroundTranslation(text, targetLang, engine, settings) {
