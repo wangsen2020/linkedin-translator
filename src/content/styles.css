@@ -157,8 +157,10 @@
   background: #004182;
 }
 
-.lt-img-anchor {
+.lt-img-wrap {
+  display: block;
   position: relative;
+  width: 100%;
 }
 
 .lt-img-btn {

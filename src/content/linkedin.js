@@ -112,8 +112,8 @@
   }
 
   async function requestBackgroundTranslation(text, targetLang, engine, settings) {
-    if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) {
-      throw new Error('Extension runtime unavailable');
+    if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.id || !chrome.runtime.sendMessage) {
+      throw new Error('扩展上下文已失效，请刷新当前领英页面（F5）');
     }
     const response = await chrome.runtime.sendMessage({
       type: 'TRANSLATE_TEXT',
@@ -567,11 +567,10 @@
     return src.includes('media.licdn.com/dms/image') || (w >= 160 && h >= 120);
   }
 
-  async function handleImageTranslateClick(img, btn, anchor) {
-    const existing = anchor.nextElementSibling;
+  async function handleImageTranslateClick(img, btn, wrap) {
+    const existing = wrap.querySelector('.lt-img-result-box');
     if (
       existing &&
-      existing.classList.contains('lt-img-result-box') &&
       !existing.classList.contains('lt-result-error')
     ) {
       const hidden = existing.style.display === 'none';
@@ -584,8 +583,8 @@
     btn.textContent = '识图中...';
 
     try {
-      if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
-        throw new Error('Extension runtime unavailable');
+      if (typeof chrome === 'undefined' || !chrome.runtime?.id || !chrome.runtime?.sendMessage) {
+        throw new Error('扩展上下文已失效，请刷新当前领英页面（F5）');
       }
       const response = await chrome.runtime.sendMessage({
         type: 'TRANSLATE_IMAGE',
@@ -599,11 +598,11 @@
         throw new Error(response?.error || '图片翻译失败');
       }
 
-      let box = anchor.nextElementSibling;
-      if (!box || !box.classList.contains('lt-img-result-box')) {
+      let box = wrap.querySelector('.lt-img-result-box');
+      if (!box) {
         box = document.createElement('div');
         box.className = 'lt-img-result-box';
-        anchor.insertAdjacentElement('afterend', box);
+        wrap.appendChild(box);
       }
       box.classList.remove('lt-result-error');
       box.innerHTML = '';
@@ -617,11 +616,11 @@
       box.style.display = 'block';
       btn.textContent = '收起译图';
     } catch (err) {
-      let box = anchor.nextElementSibling;
-      if (!box || !box.classList.contains('lt-img-result-box')) {
+      let box = wrap.querySelector('.lt-img-result-box');
+      if (!box) {
         box = document.createElement('div');
         box.className = 'lt-img-result-box lt-result-error';
-        anchor.insertAdjacentElement('afterend', box);
+        wrap.appendChild(box);
       } else {
         box.classList.add('lt-result-error');
       }
@@ -636,11 +635,15 @@
   function attachImageTranslator(img) {
     if (!img || img.dataset.ltImgAttached === '1') return;
     if (!isTranslatableContentImage(img)) return;
-    const anchor = img.parentElement;
-    if (!anchor || anchor.querySelector('.lt-img-btn')) return;
+    const parent = img.parentElement;
+    if (!parent || parent.querySelector('.lt-img-btn')) return;
 
     img.dataset.ltImgAttached = '1';
-    anchor.classList.add('lt-img-anchor');
+
+    const wrap = document.createElement('div');
+    wrap.className = 'lt-img-wrap';
+    parent.insertBefore(wrap, img);
+    wrap.appendChild(img);
 
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -650,10 +653,10 @@
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      handleImageTranslateClick(img, btn, anchor);
+      handleImageTranslateClick(img, btn, wrap);
     });
 
-    anchor.appendChild(btn);
+    wrap.appendChild(btn);
   }
 
   function scanLinkedInDom(rootNode = document) {
