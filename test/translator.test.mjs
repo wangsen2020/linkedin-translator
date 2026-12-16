@@ -147,11 +147,11 @@ describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
     ).toBe('1');
   });
 
-  it('attaches image translate button only to large content images, skipping avatars', () => {
+  it('attaches image translate listener only to large content images without mutating parent layout', () => {
     const dom = new JSDOM(`
       <main>
-        <div><img src="https://media.licdn.com/dms/image/v2/profile-displayphoto-shrink_100_100/avatar.jpg" width="48" height="48" /></div>
-        <div><img src="https://media.licdn.com/dms/image/v2/D5622AQF/feedshare-shrink_800/post.jpg" width="600" height="400" /></div>
+        <div><img id="avatar" src="https://media.licdn.com/dms/image/v2/profile-displayphoto-shrink_100_100/avatar.jpg" width="48" height="48" /></div>
+        <div><img id="post-img" src="https://media.licdn.com/dms/image/v2/D5622AQF/feedshare-shrink_800/post.jpg" width="600" height="400" /></div>
       </main>
     `);
     globalThis.document = dom.window.document;
@@ -159,7 +159,9 @@ describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
     linkedin.setSettingsForTest({ enabled: true });
     linkedin.scanLinkedInDom(dom.window.document);
 
-    expect(dom.window.document.querySelectorAll('.lt-img-btn').length).toBe(1);
+    expect(dom.window.document.getElementById('avatar').dataset.ltImgAttached).toBeUndefined();
+    expect(dom.window.document.getElementById('post-img').dataset.ltImgAttached).toBe('1');
+    expect(dom.window.document.querySelectorAll('.lt-img-wrap').length).toBe(0);
   });
 
   it('enforces no CSS gap and 30px compact control height in popup.css', () => {

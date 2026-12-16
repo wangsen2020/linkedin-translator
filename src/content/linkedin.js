@@ -567,20 +567,107 @@
     return src.includes('media.licdn.com/dms/image') || (w >= 160 && h >= 120);
   }
 
-  async function handleImageTranslateClick(img, btn, wrap) {
-    const existing = wrap.querySelector('.lt-img-result-box');
-    if (
-      existing &&
-      !existing.classList.contains('lt-result-error')
-    ) {
-      const hidden = existing.style.display === 'none';
-      existing.style.display = hidden ? 'block' : 'none';
-      btn.textContent = hidden ? '收起译图' : '译图';
-      return;
+  let floatingImgBtn = null;
+  let floatingImgPopover = null;
+  let activeHoverImg = null;
+  let hideImgBtnTimer = null;
+
+  function ensureImageFloatingUI() {
+    if (!document.body) return null;
+    if (!floatingImgBtn) {
+      floatingImgBtn = document.createElement('button');
+      floatingImgBtn.type = 'button';
+      floatingImgBtn.className = 'lt-img-btn';
+      floatingImgBtn.textContent = '译图';
+      floatingImgBtn.title = '识别并翻译图片中的文字与图表';
+
+      floatingImgBtn.addEventListener('mouseenter', () => {
+        if (hideImgBtnTimer) clearTimeout(hideImgBtnTimer);
+      });
+      floatingImgBtn.addEventListener('mouseleave', () => {
+        hideImgBtnTimer = setTimeout(() => {
+          if (floatingImgBtn && !floatingImgBtn.disabled) {
+            floatingImgBtn.style.display = 'none';
+          }
+        }, 250);
+      });
+      floatingImgBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activeHoverImg) {
+          handleImageTranslateClick(activeHoverImg, e.clientX, e.clientY);
+        }
+      });
+      document.body.appendChild(floatingImgBtn);
     }
+
+    if (!floatingImgPopover) {
+      floatingImgPopover = document.createElement('div');
+      floatingImgPopover.className = 'lt-img-popover';
+      document.body.appendChild(floatingImgPopover);
+
+      document.addEventListener('click', (e) => {
+        if (
+          floatingImgPopover.style.display === 'block' &&
+          !floatingImgPopover.contains(e.target) &&
+          e.target !== floatingImgBtn
+        ) {
+          floatingImgPopover.style.display = 'none';
+        }
+      });
+    }
+
+    return { floatingImgBtn, floatingImgPopover };
+  }
+
+  function showImagePopover(x, y, title, bodyText, isError = false) {
+    const ui = ensureImageFloatingUI();
+    if (!ui) return;
+    const pop = ui.floatingImgPopover;
+    pop.classList.toggle('lt-result-error', isError);
+    pop.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'lt-img-popover-header';
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = title;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'lt-img-popover-close';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => {
+      pop.style.display = 'none';
+    });
+    header.appendChild(titleSpan);
+    header.appendChild(closeBtn);
+
+    const body = document.createElement('div');
+    body.textContent = bodyText;
+
+    pop.appendChild(header);
+    pop.appendChild(body);
+    pop.style.display = 'block';
+
+    const vw = window.innerWidth || 1200;
+    const vh = window.innerHeight || 800;
+    const popW = Math.min(340, vw - 24);
+    const left = Math.max(12, Math.min(x - popW / 2, vw - popW - 12));
+    const top = Math.max(12, Math.min(y + 12, vh - 260));
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  async function handleImageTranslateClick(img, clientX, clientY) {
+    const ui = ensureImageFloatingUI();
+    if (!ui) return;
+    const btn = ui.floatingImgBtn;
+    const rect = btn.getBoundingClientRect();
+    const posX = clientX || rect.left;
+    const posY = clientY || rect.bottom;
 
     btn.disabled = true;
     btn.textContent = '识图中...';
+    showImagePopover(posX, posY, 'Vision AI 识图翻译', '正在识别并翻译图片内容...');
 
     try {
       if (typeof chrome === 'undefined' || !chrome.runtime?.id || !chrome.runtime?.sendMessage) {
@@ -597,66 +684,38 @@
       if (!response || !response.ok) {
         throw new Error(response?.error || '图片翻译失败');
       }
-
-      let box = wrap.querySelector('.lt-img-result-box');
-      if (!box) {
-        box = document.createElement('div');
-        box.className = 'lt-img-result-box';
-        wrap.appendChild(box);
-      }
-      box.classList.remove('lt-result-error');
-      box.innerHTML = '';
-      const textEl = document.createElement('div');
-      textEl.textContent = response.result.translatedText;
-      const metaEl = document.createElement('div');
-      metaEl.className = 'lt-result-meta';
-      metaEl.textContent = 'Vision AI 识图翻译';
-      box.appendChild(textEl);
-      box.appendChild(metaEl);
-      box.style.display = 'block';
-      btn.textContent = '收起译图';
+      showImagePopover(posX, posY, 'Vision AI 识图翻译', response.result.translatedText, false);
     } catch (err) {
-      let box = wrap.querySelector('.lt-img-result-box');
-      if (!box) {
-        box = document.createElement('div');
-        box.className = 'lt-img-result-box lt-result-error';
-        wrap.appendChild(box);
-      } else {
-        box.classList.add('lt-result-error');
-      }
-      box.textContent = err.message || '图片翻译失败';
-      box.style.display = 'block';
-      btn.textContent = '译图';
+      showImagePopover(posX, posY, '识图失败', err.message || '图片翻译失败', true);
     } finally {
       btn.disabled = false;
+      btn.textContent = '译图';
     }
   }
 
   function attachImageTranslator(img) {
     if (!img || img.dataset.ltImgAttached === '1') return;
     if (!isTranslatableContentImage(img)) return;
-    const parent = img.parentElement;
-    if (!parent || parent.querySelector('.lt-img-btn')) return;
-
     img.dataset.ltImgAttached = '1';
 
-    const wrap = document.createElement('div');
-    wrap.className = 'lt-img-wrap';
-    parent.insertBefore(wrap, img);
-    wrap.appendChild(img);
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'lt-img-btn';
-    btn.textContent = '译图';
-    btn.title = '识别并翻译图片中的文字与图表';
-    btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      handleImageTranslateClick(img, btn, wrap);
+    img.addEventListener('mouseenter', () => {
+      if (hideImgBtnTimer) clearTimeout(hideImgBtnTimer);
+      const ui = ensureImageFloatingUI();
+      if (!ui) return;
+      activeHoverImg = img;
+      const r = img.getBoundingClientRect();
+      ui.floatingImgBtn.style.left = `${Math.round(Math.max(8, r.right - 56))}px`;
+      ui.floatingImgBtn.style.top = `${Math.round(Math.max(8, r.top + 8))}px`;
+      ui.floatingImgBtn.style.display = 'inline-flex';
     });
 
-    wrap.appendChild(btn);
+    img.addEventListener('mouseleave', () => {
+      hideImgBtnTimer = setTimeout(() => {
+        if (floatingImgBtn && !floatingImgBtn.disabled) {
+          floatingImgBtn.style.display = 'none';
+        }
+      }, 250);
+    });
   }
 
   function scanLinkedInDom(rootNode = document) {
