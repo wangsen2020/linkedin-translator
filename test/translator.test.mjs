@@ -20,7 +20,8 @@ import {
   computeOcrScale,
   scaleBlocks,
   filterNoiseWords,
-  computeMatchedFontSize
+  computeMatchedFontSize,
+  normalizePaddleOcrRegions
 } from '../src/offscreen/text-layout.js';
 
 describe('Cache & Local AI', () => {
@@ -270,6 +271,63 @@ describe('Offscreen Text Layout', () => {
       maxFont: 24
     });
     expect(fitted.fontSize).toBe(22);
+  });
+
+  it('normalizes PaddleOCR polygon results and filters numbers, ratings, and low-confidence items', () => {
+    const res = normalizePaddleOcrRegions(
+      {
+        src: [
+          {
+            text: 'Blazor Data Grid',
+            mean: 0.96,
+            box: [
+              [40, 50],
+              [340, 52],
+              [340, 120],
+              [40, 118]
+            ]
+          },
+          {
+            text: '4.5/5',
+            mean: 0.99,
+            box: [
+              [50, 200],
+              [110, 200],
+              [110, 224],
+              [50, 224]
+            ]
+          },
+          {
+            text: '$20,000',
+            mean: 0.98,
+            box: [
+              [120, 200],
+              [220, 200],
+              [220, 230],
+              [120, 230]
+            ]
+          },
+          {
+            text: 'noise line',
+            mean: 0.35,
+            box: [
+              [10, 10],
+              [100, 10],
+              [100, 30],
+              [10, 30]
+            ]
+          }
+        ]
+      },
+      800,
+      800
+    );
+
+    expect(res.length).toBe(1);
+    expect(res[0].text).toBe('Blazor Data Grid');
+    expect(res[0].confidence).toBeCloseTo(96, 1);
+    expect(res[0].bbox).toEqual({ x0: 40, y0: 50, x1: 340, y1: 120 });
+    expect(res[0].medianWordHeight).toBe(70);
   });
 });
 

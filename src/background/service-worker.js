@@ -178,6 +178,7 @@ export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}
 
   return {
     usedEngine: 'local-ocr-overlay',
+    ocrEngine: ocrRes.ocrEngine || 'tesseract',
     imageWidth: ocrRes.imageWidth,
     imageHeight: ocrRes.imageHeight,
     cleanedDataUrl: ocrRes.cleanedDataUrl || '',

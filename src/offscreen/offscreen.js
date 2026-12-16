@@ -1,9 +1,12 @@
 import Tesseract from '../../vendor/tesseract/tesseract.esm.min.js';
+import * as esearchOcr from '../../vendor/onnx/esearch-ocr.js';
+import * as ort from '../../vendor/onnx/ort.min.mjs';
 import {
   computeMatchedFontSize,
   computeOcrScale,
   filterNoiseWords,
   fitTextInBox,
+  normalizePaddleOcrRegions,
   scaleBlocks,
   splitLineByGaps
 } from './text-layout.js';
@@ -11,6 +14,55 @@ import {
 const { createWorker } = Tesseract;
 
 let ocrWorkerPromise = null;
+let paddleOcrPromise = null;
+
+async function getPaddleOcr() {
+  if (!paddleOcrPromise) {
+    paddleOcrPromise = (async () => {
+      if (ort?.env?.wasm) {
+        ort.env.wasm.wasmPaths = chrome.runtime.getURL('vendor/onnx/');
+        ort.env.wasm.numThreads = 1;
+      }
+
+      const [detRes, recRes, dictRes] = await Promise.all([
+        fetch(chrome.runtime.getURL('vendor/onnx/det.onnx')),
+        fetch(chrome.runtime.getURL('vendor/onnx/rec.onnx')),
+        fetch(chrome.runtime.getURL('vendor/onnx/ppocr_keys_v1.txt'))
+      ]);
+      if (!detRes.ok || !recRes.ok || !dictRes.ok) {
+        throw new Error('Failed to load PP-OCRv4 local ONNX assets');
+      }
+
+      const [detBuf, recBuf, dictText] = await Promise.all([
+        detRes.arrayBuffer(),
+        recRes.arrayBuffer(),
+        dictRes.text()
+      ]);
+
+      const buildConfig = (executionProviders) => ({
+        ort,
+        det: { input: new Uint8Array(detBuf) },
+        rec: {
+          input: new Uint8Array(recBuf),
+          decodeDic: dictText,
+          optimize: { space: true }
+        },
+        ortOption: { executionProviders }
+      });
+
+      try {
+        return await esearchOcr.init(buildConfig(['webgpu', 'wasm']));
+      } catch (webgpuErr) {
+        console.warn('[LT] PP-OCRv4 WebGPU init failed, retrying WASM only:', webgpuErr);
+        return await esearchOcr.init(buildConfig(['wasm']));
+      }
+    })().catch((err) => {
+      paddleOcrPromise = null;
+      throw err;
+    });
+  }
+  return paddleOcrPromise;
+}
 
 async function getOcrWorker() {
   if (!ocrWorkerPromise) {
@@ -407,9 +459,29 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return;
       }
 
-      const [img, worker] = await Promise.all([loadImage(dataUrl), getOcrWorker()]);
-      const { blocks } = await recognizeWithUpscale(worker, img, dataUrl);
-      const regions = extractCleanLineRegions(blocks, img.naturalWidth, img.naturalHeight);
+      const img = await loadImage(dataUrl);
+      let regions = [];
+      let ocrEngine = 'paddleocr-v4';
+
+      try {
+        const paddle = await getPaddleOcr();
+        const paddleCanvas = document.createElement('canvas');
+        paddleCanvas.width = img.naturalWidth;
+        paddleCanvas.height = img.naturalHeight;
+        paddleCanvas.getContext('2d').drawImage(img, 0, 0);
+        const paddleRes = await paddle.ocr(paddleCanvas);
+        regions = normalizePaddleOcrRegions(paddleRes, img.naturalWidth, img.naturalHeight);
+      } catch (paddleErr) {
+        console.warn('[LT] PP-OCRv4 failed, falling back to Tesseract:', paddleErr);
+        regions = [];
+      }
+
+      if (regions.length === 0) {
+        ocrEngine = 'tesseract';
+        const worker = await getOcrWorker();
+        const { blocks } = await recognizeWithUpscale(worker, img, dataUrl);
+        regions = extractCleanLineRegions(blocks, img.naturalWidth, img.naturalHeight);
+      }
 
       if (regions.length === 0) {
         sendResponse({ ok: false, error: '未在图片中识别到清晰可翻译文字' });
@@ -420,6 +492,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       sendResponse({
         ok: true,
+        ocrEngine,
         imageWidth: img.naturalWidth,
         imageHeight: img.naturalHeight,
         cleanedDataUrl,

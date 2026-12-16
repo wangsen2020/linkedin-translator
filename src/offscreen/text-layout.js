@@ -250,3 +250,63 @@ export function splitLineByGaps(words, lineHeight) {
   }));
 }
 
+const PURE_NUMBER_OR_RATING_RE = /^[\s$€£¥%+\-–—.,:/()0-9kKmMbB]+$/;
+
+/**
+ * Convert esearch-ocr / PaddleOCR polygon detections into normalized region objects.
+ *
+ * @param {{ src?: Array } | Array} ocrResult
+ * @param {number} imgW
+ * @param {number} imgH
+ * @returns {Array<{ text: string, confidence: number, medianWordHeight: number, bbox: { x0: number, y0: number, x1: number, y1: number }, eraseRects: Array }>}
+ */
+export function normalizePaddleOcrRegions(ocrResult, imgW, imgH) {
+  const rawItems = Array.isArray(ocrResult)
+    ? ocrResult
+    : Array.isArray(ocrResult?.src)
+      ? ocrResult.src
+      : [];
+  const safeW = Math.max(1, imgW || 1);
+  const safeH = Math.max(1, imgH || 1);
+  const imgArea = safeW * safeH;
+  const regions = [];
+
+  rawItems.forEach((item) => {
+    if (!item || !Array.isArray(item.box) || item.box.length < 4) return;
+    const text = String(item.text || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const nonSpace = text.replace(/\s+/g, '');
+    if (nonSpace.length < 2) return;
+
+    const rawMean = typeof item.mean === 'number' ? item.mean : 1;
+    const confidence = rawMean <= 1 ? rawMean * 100 : rawMean;
+    if (confidence < 55) return;
+
+    if (PURE_NUMBER_OR_RATING_RE.test(nonSpace)) return;
+
+    const xs = item.box.map((p) => Number(p[0]) || 0);
+    const ys = item.box.map((p) => Number(p[1]) || 0);
+    const x0 = Math.max(0, Math.min(safeW, Math.min(...xs)));
+    const y0 = Math.max(0, Math.min(safeH, Math.min(...ys)));
+    const x1 = Math.max(0, Math.min(safeW, Math.max(...xs)));
+    const y1 = Math.max(0, Math.min(safeH, Math.max(...ys)));
+    const bboxW = x1 - x0;
+    const bboxH = y1 - y0;
+
+    if (bboxW < 6 || bboxH < 6) return;
+    if (bboxH > safeH * 0.22 || bboxW * bboxH > imgArea * 0.25) return;
+
+    const bbox = { x0, y0, x1, y1 };
+    regions.push({
+      text,
+      confidence,
+      medianWordHeight: bboxH,
+      bbox,
+      eraseRects: [{ ...bbox }]
+    });
+  });
+
+  return regions;
+}
+

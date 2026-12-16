@@ -678,7 +678,10 @@
     header.className = 'lt-img-compare-header';
     const titleSpan = document.createElement('span');
     titleSpan.className = 'lt-img-compare-title';
-    titleSpan.textContent = '译图对照（中文已合成到图片）';
+    titleSpan.textContent =
+      data.ocrEngine === 'paddleocr-v4'
+        ? '译图对照（PP-OCRv4 · 已合成）'
+        : '译图对照（Tesseract · 已合成）';
 
     const actions = document.createElement('div');
     actions.className = 'lt-img-compare-actions';

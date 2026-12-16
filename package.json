@@ -1,6 +1,6 @@
 {
   "name": "linkedin-translator",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "In-place bilingual & input translator Chrome extension for LinkedIn",
   "scripts": {
@@ -14,6 +14,9 @@
     "vitest": "^2.1.8"
   },
   "dependencies": {
+    "@gutenye/ocr-models": "^1.4.2",
+    "esearch-ocr": "^8.5.2",
+    "onnxruntime-web": "^1.31.1",
     "tesseract.js": "^7.0.0"
   }
 }
