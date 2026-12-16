@@ -125,6 +125,7 @@ async function ensureOffscreenDocument() {
     reasons: ['WORKERS'],
     justification: 'Run local Tesseract.js OCR worker for LinkedIn image translation'
   });
+  await new Promise((r) => setTimeout(r, 150));
 }
 
 /**
