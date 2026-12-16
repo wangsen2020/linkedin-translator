@@ -6,7 +6,10 @@ import {
   computeOcrScale,
   filterNoiseWords,
   fitTextInBox,
+  formatTranslatedChinese,
   inferRegionAlignments,
+  isLikelyCodeLine,
+  mergeParagraphRegions,
   normalizePaddleOcrRegions,
   scaleBlocks,
   splitLineByGaps
@@ -146,6 +149,7 @@ function extractCleanLineRegions(blocks, imgW, imgH) {
           if (alnumCount / nonSpace.length < 0.6) return;
 
           if (PURE_NUMBER_OR_AMOUNT_RE.test(nonSpace)) return;
+          if (isLikelyCodeLine(rawText)) return;
 
           const bbox = group.bbox;
           const bboxW = bbox.x1 - bbox.x0;
@@ -368,8 +372,172 @@ function probeSafeHorizontalBounds(ctx, region, bgRgb, imgW, imgH, allRegions) {
   };
 }
 
+function sampleDominantBorderColor(ctx, rect, imgW, imgH) {
+  const rx0 = Math.max(0, Math.floor(rect.x0));
+  const ry0 = Math.max(0, Math.floor(rect.y0));
+  const rx1 = Math.min(imgW, Math.ceil(rect.x1));
+  const ry1 = Math.min(imgH, Math.ceil(rect.y1));
+
+  const ringX0 = Math.max(0, rx0 - 4);
+  const ringY0 = Math.max(0, ry0 - 4);
+  const ringX1 = Math.min(imgW, rx1 + 4);
+  const ringY1 = Math.min(imgH, ry1 + 4);
+  const rw = Math.max(1, ringX1 - ringX0);
+  const rh = Math.max(1, ringY1 - ringY0);
+  const data = ctx.getImageData(ringX0, ringY0, rw, rh).data;
+
+  const pixels = [];
+  const pushPixel = (gx, gy) => {
+    const lx = gx - ringX0;
+    const ly = gy - ringY0;
+    if (lx < 0 || ly < 0 || lx >= rw || ly >= rh) return;
+    const idx = (ly * rw + lx) * 4;
+    pixels.push([data[idx], data[idx + 1], data[idx + 2]]);
+  };
+
+  const stepX = Math.max(1, Math.floor((rx1 - rx0) / 28));
+  const stepY = Math.max(1, Math.floor((ry1 - ry0) / 14));
+
+  for (let offset = 2; offset <= 4; offset += 1) {
+    for (let x = rx0; x < rx1; x += stepX) {
+      pushPixel(x, ry0 - offset);
+      pushPixel(x, ry1 + offset - 1);
+    }
+    for (let y = ry0; y < ry1; y += stepY) {
+      pushPixel(rx0 - offset, y);
+      pushPixel(rx1 + offset - 1, y);
+    }
+  }
+
+  if (pixels.length === 0) {
+    return { rgb: [255, 255, 255], isTextured: false };
+  }
+
+  const buckets = new Map();
+  let bestBucket = null;
+  let bestCount = -1;
+
+  pixels.forEach(([r, g, b]) => {
+    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    let entry = buckets.get(key);
+    if (!entry) {
+      entry = { count: 0, sr: 0, sg: 0, sb: 0 };
+      buckets.set(key, entry);
+    }
+    entry.count += 1;
+    entry.sr += r;
+    entry.sg += g;
+    entry.sb += b;
+    if (entry.count > bestCount) {
+      bestCount = entry.count;
+      bestBucket = entry;
+    }
+  });
+
+  const mr = Math.round(bestBucket.sr / bestBucket.count);
+  const mg = Math.round(bestBucket.sg / bestBucket.count);
+  const mb = Math.round(bestBucket.sb / bestBucket.count);
+
+  let uniformCount = 0;
+  pixels.forEach(([r, g, b]) => {
+    if (Math.hypot(r - mr, g - mg, b - mb) <= 40) {
+      uniformCount += 1;
+    }
+  });
+
+  return {
+    rgb: [mr, mg, mb],
+    isTextured: uniformCount / pixels.length < 0.72
+  };
+}
+
+function parseRgbString(colorStr) {
+  const s = String(colorStr || '').trim().toLowerCase();
+  if (s === '#ffffff' || s === '#fff') return [255, 255, 255];
+  if (s === '#111111' || s === '#000000' || s === '#000') return [17, 17, 17];
+  const m = s.match(/rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/);
+  if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+  return [17, 17, 17];
+}
+
+function eraseWithStrokeMask(ctx, x0, y0, x1, y1, bgRgb) {
+  const sx = Math.max(0, Math.floor(x0));
+  const sy = Math.max(0, Math.floor(y0));
+  const sw = Math.max(1, Math.ceil(x1) - sx);
+  const sh = Math.max(1, Math.ceil(y1) - sy);
+  const imgData = ctx.getImageData(sx, sy, sw, sh);
+  const d = imgData.data;
+  const [br, bg, bb] = bgRgb;
+
+  const mask = new Uint8Array(sw * sh);
+  for (let i = 0; i < sw * sh; i += 1) {
+    const idx = i * 4;
+    const dist = Math.hypot(d[idx] - br, d[idx + 1] - bg, d[idx + 2] - bb);
+    if (dist >= 36) {
+      mask[i] = 1;
+    }
+  }
+
+  const dilated = new Uint8Array(mask);
+  for (let y = 0; y < sh; y += 1) {
+    for (let x = 0; x < sw; x += 1) {
+      const i = y * sw + x;
+      if (!mask[i]) continue;
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= sh) continue;
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const nx = x + dx;
+          if (nx < 0 || nx >= sw) continue;
+          dilated[ny * sw + nx] = 1;
+        }
+      }
+    }
+  }
+
+  for (let y = 0; y < sh; y += 1) {
+    for (let x = 0; x < sw; x += 1) {
+      const i = y * sw + x;
+      if (!dilated[i]) continue;
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let count = 0;
+      for (let dy = -2; dy <= 2; dy += 1) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= sh) continue;
+        for (let dx = -2; dx <= 2; dx += 1) {
+          const nx = x + dx;
+          if (nx < 0 || nx >= sw) continue;
+          const ni = ny * sw + nx;
+          if (!dilated[ni]) {
+            const pIdx = ni * 4;
+            sr += d[pIdx];
+            sg += d[pIdx + 1];
+            sb += d[pIdx + 2];
+            count += 1;
+          }
+        }
+      }
+      const pOut = i * 4;
+      if (count > 0) {
+        d[pOut] = Math.round((sr / count) * 0.65 + br * 0.35);
+        d[pOut + 1] = Math.round((sg / count) * 0.65 + bg * 0.35);
+        d[pOut + 2] = Math.round((sb / count) * 0.65 + bb * 0.35);
+      } else {
+        d[pOut] = br;
+        d[pOut + 1] = bg;
+        d[pOut + 2] = bb;
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, sx, sy);
+}
+
 /**
- * Sample text color and glyph ink metrics before erasing, then erase each word bbox using top/bottom border gradient.
+ * Sample text color and glyph ink metrics before erasing, then erase each word bbox
+ * with 4-side dominant color fill (or stroke-mask inpainting on textured backgrounds).
  */
 function buildInpaintedBackground(img, regions) {
   const w = img.naturalWidth;
@@ -384,14 +552,14 @@ function buildInpaintedBackground(img, regions) {
 
   // Sample colors, alignment safe bounds, and glyph metrics first before mutating canvas pixels
   const prepared = regions.map((region) => {
-    const [r1, g1, b1] = sampleRowColor(ctx, region.bbox.x0, region.bbox.x1, region.bbox.y0 - 2, w, h);
-    const [r2, g2, b2] = sampleRowColor(ctx, region.bbox.x0, region.bbox.x1, region.bbox.y1 + 2, w, h);
-    const bgAvg = [Math.round((r1 + r2) / 2), Math.round((g1 + g2) / 2), Math.round((b1 + b2) / 2)];
-    region.textColor = sampleTextColor(ctx, region.eraseRects, bgAvg, w, h);
-    const { inkHeight, isBold } = measureInkMetrics(ctx, region.eraseRects, bgAvg, w, h);
+    const bgInfo = sampleDominantBorderColor(ctx, region.bbox, w, h);
+    region.bgColor = bgInfo.rgb;
+    region.isTexturedBg = bgInfo.isTextured;
+    region.textColor = sampleTextColor(ctx, region.eraseRects, bgInfo.rgb, w, h);
+    const { inkHeight, isBold } = measureInkMetrics(ctx, region.eraseRects, bgInfo.rgb, w, h);
     region.inkHeight = inkHeight;
     region.isBold = isBold;
-    const { safeX0, safeX1 } = probeSafeHorizontalBounds(ctx, region, bgAvg, w, h, regions);
+    const { safeX0, safeX1 } = probeSafeHorizontalBounds(ctx, region, bgInfo.rgb, w, h, regions);
     region.safeX0 = safeX0;
     region.safeX1 = safeX1;
 
@@ -401,20 +569,21 @@ function buildInpaintedBackground(img, regions) {
       const y0 = Math.max(0, rect.y0 - pad);
       const x1 = Math.min(w, rect.x1 + pad);
       const y1 = Math.min(h, rect.y1 + pad);
-      const topC = sampleRowColor(ctx, x0, x1, y0 - 2, w, h);
-      const botC = sampleRowColor(ctx, x0, x1, y1 + 2, w, h);
-      return { x0, y0, x1, y1, topC, botC };
+      const rectBg = sampleDominantBorderColor(ctx, rect, w, h);
+      return { x0, y0, x1, y1, rectBg };
     });
     return eraseOps;
   });
 
   prepared.forEach((eraseOps) => {
-    eraseOps.forEach(({ x0, y0, x1, y1, topC, botC }) => {
-      const grad = ctx.createLinearGradient(0, y0, 0, y1);
-      grad.addColorStop(0, `rgb(${topC[0]},${topC[1]},${topC[2]})`);
-      grad.addColorStop(1, `rgb(${botC[0]},${botC[1]},${botC[2]})`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    eraseOps.forEach(({ x0, y0, x1, y1, rectBg }) => {
+      if (rectBg.isTextured) {
+        eraseWithStrokeMask(ctx, x0, y0, x1, y1, rectBg.rgb);
+      } else {
+        const [r, g, b] = rectBg.rgb;
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      }
     });
   });
 
@@ -468,6 +637,9 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
 
   regionList.forEach((region, idx) => {
     if (!region.translatedText || !region.bbox) return;
+    const displayText = formatTranslatedChinese(region.translatedText);
+    if (!displayText) return;
+
     const origX0 = Math.max(4, Math.min(w - 16, Math.round(region.bbox.x0)));
     const origX1 = Math.max(origX0 + 12, Math.min(w - 4, Math.round(region.bbox.x1)));
     const drawY = Math.max(2, Math.min(h - 14, Math.round(region.bbox.y0)));
@@ -477,6 +649,7 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
     const targetFont = computedFonts[idx];
     const weight = region.isBold === false ? '600' : 'bold';
     const align = region.align || 'left';
+    const lineCount = Math.max(1, region.lineCount || 1);
 
     const measure = (str, size) => {
       ctx.font = `${weight} ${size}px ${fontFamily}`;
@@ -485,11 +658,11 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
 
     const safeX0 = typeof region.safeX0 === 'number' ? Math.max(4, region.safeX0) : origX0;
     const safeX1 = typeof region.safeX1 === 'number' ? Math.min(w - 4, region.safeX1) : origX1;
-    const neededW = measure(region.translatedText, targetFont);
+    const neededW = measure(displayText, targetFont);
 
     let drawX0 = origX0;
     let drawX1 = origX1;
-    if (neededW > origW * 1.02) {
+    if (lineCount === 1 && neededW > origW * 1.02) {
       if (align === 'right') {
         drawX0 = Math.min(origX0, Math.max(safeX0, origX1 - Math.ceil(neededW) - 4));
       } else if (align === 'center') {
@@ -500,19 +673,28 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
       } else {
         drawX1 = Math.max(origX1, Math.min(safeX1, origX0 + Math.ceil(neededW) + 4));
       }
+    } else if (lineCount >= 2) {
+      const perLineNeed = Math.ceil(neededW / lineCount) + 8;
+      if (perLineNeed > origW) {
+        if (align === 'right') {
+          drawX0 = Math.min(origX0, Math.max(safeX0, origX1 - perLineNeed));
+        } else if (align === 'center') {
+          const midX = (origX0 + origX1) / 2;
+          const halfNeed = Math.ceil(perLineNeed / 2);
+          drawX0 = Math.min(origX0, Math.max(safeX0, Math.round(midX - halfNeed)));
+          drawX1 = Math.max(origX1, Math.min(safeX1, Math.round(midX + halfNeed)));
+        } else {
+          drawX1 = Math.max(origX1, Math.min(safeX1, origX0 + perLineNeed));
+        }
+      }
     }
 
     const allowedW = Math.max(12, drawX1 - drawX0);
-    const { fontSize, lines } = fitTextInBox(
-      measure,
-      region.translatedText,
-      allowedW,
-      Math.max(bboxH, Math.round(targetFont * 1.25)),
-      {
-        preferredFont: targetFont,
-        maxFont: Math.round(targetFont * 1.05)
-      }
-    );
+    const maxBoxH = Math.max(bboxH, Math.round(targetFont * 1.25 * lineCount));
+    const { fontSize, lines } = fitTextInBox(measure, displayText, allowedW, maxBoxH, {
+      preferredFont: targetFont,
+      maxFont: Math.round(targetFont * 1.05)
+    });
 
     ctx.font = `${weight} ${fontSize}px ${fontFamily}`;
     ctx.fillStyle = region.textColor || '#111111';
@@ -525,13 +707,42 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
     const clipH = Math.min(h - drawY + 2, Math.max(bboxH, totalH) + 4);
     const anchorX = align === 'center' ? (drawX0 + drawX1) / 2 : align === 'right' ? drawX1 : drawX0;
 
+    const [tr, tg, tb] = parseRgbString(region.textColor);
+    const [br, bg, bb] = Array.isArray(region.bgColor) ? region.bgColor : [255, 255, 255];
+    const fgLum = 0.299 * tr + 0.587 * tg + 0.114 * tb;
+    const contrast = Math.hypot(tr - br, tg - bg, tb - bb);
+    const needsStroke = Boolean(region.isTexturedBg) || contrast < 95;
+
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(drawX0 - 2, drawY - 2, allowedW + 4, clipH);
-    ctx.clip();
-    lines.forEach((lineText, lineIdx) => {
-      ctx.fillText(lineText, anchorX, startY + lineIdx * lineHeight);
-    });
+    if (region.angle && Math.abs(region.angle) > 0.05) {
+      const centerY = drawY + bboxH / 2;
+      ctx.translate(anchorX, centerY);
+      ctx.rotate(region.angle);
+      if (needsStroke) {
+        ctx.strokeStyle = fgLum > 140 ? 'rgba(0,0,0,0.78)' : 'rgba(255,255,255,0.88)';
+        ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.1));
+        ctx.lineJoin = 'round';
+      }
+      lines.forEach((lineText, lineIdx) => {
+        const yOff = startY - centerY + lineIdx * lineHeight;
+        if (needsStroke) ctx.strokeText(lineText, 0, yOff);
+        ctx.fillText(lineText, 0, yOff);
+      });
+    } else {
+      ctx.beginPath();
+      ctx.rect(drawX0 - 2, drawY - 2, allowedW + 4, clipH);
+      ctx.clip();
+      if (needsStroke) {
+        ctx.strokeStyle = fgLum > 140 ? 'rgba(0,0,0,0.78)' : 'rgba(255,255,255,0.88)';
+        ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.1));
+        ctx.lineJoin = 'round';
+      }
+      lines.forEach((lineText, lineIdx) => {
+        const ly = startY + lineIdx * lineHeight;
+        if (needsStroke) ctx.strokeText(lineText, anchorX, ly);
+        ctx.fillText(lineText, anchorX, ly);
+      });
+    }
     ctx.restore();
   });
 
@@ -605,6 +816,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return;
       }
 
+      regions = mergeParagraphRegions(regions, img.naturalWidth);
       const cleanedDataUrl = buildInpaintedBackground(img, regions);
 
       sendResponse({

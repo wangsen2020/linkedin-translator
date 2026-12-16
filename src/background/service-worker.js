@@ -128,10 +128,25 @@ async function ensureOffscreenDocument() {
   await new Promise((r) => setTimeout(r, 150));
 }
 
+const IMAGE_CACHE_MAX = 30;
+const imageTranslationCache = new Map();
+
+export function clearImageTranslationCache() {
+  imageTranslationCache.clear();
+}
+
 /**
- * Extract text regions locally via Tesseract.js in offscreen document, then batch-translate.
+ * Extract text regions locally via PP-OCRv4 / Tesseract in offscreen document, then batch-translate.
  */
 export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}) {
+  const cacheKey = `${imageUrl}|${targetLang}|${settings.engine || 'auto'}`;
+  if (imageTranslationCache.has(cacheKey)) {
+    const cached = imageTranslationCache.get(cacheKey);
+    imageTranslationCache.delete(cacheKey);
+    imageTranslationCache.set(cacheKey, cached);
+    return { ...cached, fromCache: true };
+  }
+
   const dataUrl = await fetchImageAsDataUrl(imageUrl);
   await ensureOffscreenDocument();
   const ocrRes = await chrome.runtime.sendMessage({
@@ -176,7 +191,7 @@ export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}
     throw new Error(composeRes?.error || '图片合成失败');
   }
 
-  return {
+  const finalResult = {
     usedEngine: 'local-ocr-overlay',
     ocrEngine: ocrRes.ocrEngine || 'tesseract',
     imageWidth: ocrRes.imageWidth,
@@ -184,8 +199,17 @@ export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}
     cleanedDataUrl: ocrRes.cleanedDataUrl || '',
     composedDataUrl: composeRes.composedDataUrl,
     regions: translatedRegions,
-    translatedText: translatedRegions.map((r) => r.translatedText).join('\n')
+    translatedText: translatedRegions.map((r) => r.translatedText).join('\n'),
+    fromCache: false
   };
+
+  if (imageTranslationCache.size >= IMAGE_CACHE_MAX) {
+    const oldestKey = imageTranslationCache.keys().next().value;
+    if (oldestKey !== undefined) imageTranslationCache.delete(oldestKey);
+  }
+  imageTranslationCache.set(cacheKey, finalResult);
+
+  return finalResult;
 }
 
 /**

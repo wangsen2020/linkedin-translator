@@ -290,6 +290,69 @@ export function splitLineByGaps(words, lineHeight) {
   }));
 }
 
+const CODE_HTML_TAG_RE = /<\/?[A-Za-z][A-Za-z0-9_-]*[\s/>]/;
+const CODE_KEYWORD_RE =
+  /^\s*(@using|@import|import\s+|export\s+|const\s+|let\s+|var\s+|function\s+|class\s+|def\s+|public\s+|private\s+|return\s+)/;
+const CODE_SYNTAX_RE = /[{}();]{2,}|=>|===|!==|\$\{/;
+const CODE_METHOD_CHAIN_RE = /[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\(/;
+
+/**
+ * Heuristic detector for source code / markup lines so code screenshots are not mangled by translation.
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function isLikelyCodeLine(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return (
+    CODE_HTML_TAG_RE.test(s) ||
+    CODE_KEYWORD_RE.test(s) ||
+    CODE_SYNTAX_RE.test(s) ||
+    CODE_METHOD_CHAIN_RE.test(s)
+  );
+}
+
+/**
+ * Deterministic OCR cleanup (e.g. "Al" misread in English/tech phrases -> "AI").
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function postProcessOcrText(text) {
+  return String(text || '')
+    .replace(
+      /\bAl(?=\s+(?:news|tools?|models?|agents?|apps?|workforce|systems?|powered|workflow|is|are|will|can|for|in|on|with|to|and|or)\b|-powered)/g,
+      'AI'
+    )
+    .replace(
+      /(\b(?:about|reads?|reading|with|for|using|build|building|of|in|on|know|knows|learn|into)\s+)Al\b/gi,
+      '$1AI'
+    );
+}
+
+/**
+ * Normalize translated Chinese typography: strip extra spaces inside CJK quotes/brackets/punctuation
+ * and add clean Pangu spacing between CJK characters and ASCII alphanumeric tokens.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function formatTranslatedChinese(text) {
+  return String(text || '')
+    .replace(/“\s+/g, '“')
+    .replace(/\s+”/g, '”')
+    .replace(/（\s+/g, '（')
+    .replace(/\s+）/g, '）')
+    .replace(/【\s+/g, '【')
+    .replace(/\s+】/g, '】')
+    .replace(/\s+([，。！？；：、])/g, '$1')
+    .replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, '$1 $2')
+    .replace(/([A-Za-z0-9])([\u4e00-\u9fff])/g, '$1 $2')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 const PURE_NUMBER_OR_RATING_RE = /^[\s$€£¥%+\-–—.,:/()0-9kKmMbB]+$/;
 
 /**
@@ -298,7 +361,7 @@ const PURE_NUMBER_OR_RATING_RE = /^[\s$€£¥%+\-–—.,:/()0-9kKmMbB]+$/;
  * @param {{ src?: Array } | Array} ocrResult
  * @param {number} imgW
  * @param {number} imgH
- * @returns {Array<{ text: string, confidence: number, medianWordHeight: number, bbox: { x0: number, y0: number, x1: number, y1: number }, eraseRects: Array }>}
+ * @returns {Array<{ text: string, confidence: number, medianWordHeight: number, angle: number, bbox: { x0: number, y0: number, x1: number, y1: number }, eraseRects: Array }>}
  */
 export function normalizePaddleOcrRegions(ocrResult, imgW, imgH) {
   const rawItems = Array.isArray(ocrResult)
@@ -324,6 +387,7 @@ export function normalizePaddleOcrRegions(ocrResult, imgW, imgH) {
     if (confidence < 55) return;
 
     if (PURE_NUMBER_OR_RATING_RE.test(nonSpace)) return;
+    if (isLikelyCodeLine(text)) return;
 
     const xs = item.box.map((p) => Number(p[0]) || 0);
     const ys = item.box.map((p) => Number(p[1]) || 0);
@@ -337,11 +401,19 @@ export function normalizePaddleOcrRegions(ocrResult, imgW, imgH) {
     if (bboxW < 6 || bboxH < 6) return;
     if (bboxH > safeH * 0.22 || bboxW * bboxH > imgArea * 0.25) return;
 
+    const rad = Math.atan2(
+      (Number(item.box[1]?.[1]) || 0) - (Number(item.box[0]?.[1]) || 0),
+      (Number(item.box[1]?.[0]) || 0) - (Number(item.box[0]?.[0]) || 0)
+    );
+    const deg = Math.abs((rad * 180) / Math.PI);
+    const angle = deg >= 3 && deg <= 35 ? rad : 0;
+
     const bbox = { x0, y0, x1, y1 };
     regions.push({
       text,
       confidence,
       medianWordHeight: bboxH,
+      angle,
       bbox,
       eraseRects: [{ ...bbox }]
     });
@@ -447,5 +519,82 @@ export function inferRegionAlignments(regions, imgW) {
   });
 
   return list;
+}
+
+/**
+ * Merge stacked multi-line regions sharing a groupId into cohesive paragraph regions
+ * for whole-sentence translation while preserving individual eraseRects.
+ *
+ * @param {Array} regions
+ * @param {number} imgW
+ * @returns {Array}
+ */
+export function mergeParagraphRegions(regions, imgW) {
+  const list = (regions || []).map((r) => ({ ...r }));
+  if (list.length === 0) return [];
+  inferRegionAlignments(list, imgW);
+
+  const grouped = new Map();
+  const output = [];
+
+  list.forEach((region) => {
+    if (region.groupId === undefined) {
+      output.push({
+        ...region,
+        text: postProcessOcrText(region.text),
+        lineCount: 1,
+        angle: region.angle || 0
+      });
+      return;
+    }
+    if (!grouped.has(region.groupId)) grouped.set(region.groupId, []);
+    grouped.get(region.groupId).push(region);
+  });
+
+  grouped.forEach((group) => {
+    const sorted = group.slice().sort((a, b) => a.bbox.y0 - b.bbox.y0);
+    if (sorted.length < 2) {
+      const single = sorted[0];
+      output.push({
+        ...single,
+        text: postProcessOcrText(single.text),
+        lineCount: 1,
+        angle: single.angle || 0
+      });
+      return;
+    }
+
+    const mergedText = postProcessOcrText(sorted.map((r) => r.text).join(' '));
+    const bbox = {
+      x0: Math.min(...sorted.map((r) => r.bbox.x0)),
+      y0: Math.min(...sorted.map((r) => r.bbox.y0)),
+      x1: Math.max(...sorted.map((r) => r.bbox.x1)),
+      y1: Math.max(...sorted.map((r) => r.bbox.y1))
+    };
+    const eraseRects = sorted.flatMap((r) =>
+      Array.isArray(r.eraseRects) && r.eraseRects.length > 0 ? r.eraseRects : [{ ...r.bbox }]
+    );
+    const medWordH = medianNumber(
+      sorted.map((r) => r.medianWordHeight || Math.max(1, r.bbox.y1 - r.bbox.y0))
+    );
+    const avgConf =
+      sorted.reduce((sum, r) => sum + (typeof r.confidence === 'number' ? r.confidence : 80), 0) /
+      sorted.length;
+    const angles = sorted.map((r) => r.angle || 0);
+    const avgAngle = angles.reduce((sum, a) => sum + a, 0) / angles.length;
+
+    output.push({
+      text: mergedText,
+      confidence: avgConf,
+      medianWordHeight: medWordH,
+      bbox,
+      eraseRects,
+      lineCount: sorted.length,
+      align: sorted[0].align || 'left',
+      angle: Math.abs((avgAngle * 180) / Math.PI) >= 3 ? avgAngle : 0
+    });
+  });
+
+  return output.sort((a, b) => a.bbox.y0 - b.bbox.y0 || a.bbox.x0 - b.bbox.x0);
 }
 

@@ -11,7 +11,8 @@ import {
   translateWithGoogle,
   translateWithOpenAI,
   translateImageWithVision,
-  translateImageLocalOCR
+  translateImageLocalOCR,
+  clearImageTranslationCache
 } from '../src/background/service-worker.js';
 import {
   wrapText,
@@ -23,12 +24,17 @@ import {
   filterNoiseWords,
   computeMatchedFontSize,
   normalizePaddleOcrRegions,
-  inferRegionAlignments
+  inferRegionAlignments,
+  isLikelyCodeLine,
+  postProcessOcrText,
+  formatTranslatedChinese,
+  mergeParagraphRegions
 } from '../src/offscreen/text-layout.js';
 
 describe('Cache & Local AI', () => {
   beforeEach(() => {
     cache.clearMemoryCache();
+    clearImageTranslationCache();
   });
 
   it('stores and retrieves cached translations by engine and targetLang', async () => {
@@ -168,6 +174,16 @@ describe('Background Translation Engines', () => {
     expect(res.regions[0].bbox).toEqual({ x0: 40, y0: 100, x1: 420, y1: 160 });
     expect(sendMessageMock).toHaveBeenCalledTimes(2);
     expect(sendMessageMock.mock.calls[1][0].type).toBe('COMPOSE_IMAGE');
+    expect(res.fromCache).toBe(false);
+
+    const cachedRes = await translateImageLocalOCR(
+      'https://media.licdn.com/dms/image/v2/demo.jpg',
+      'zh-CN',
+      { engine: 'auto' }
+    );
+    expect(cachedRes.fromCache).toBe(true);
+    expect(cachedRes.composedDataUrl).toBe('data:image/jpeg;base64,BBB');
+    expect(sendMessageMock).toHaveBeenCalledTimes(2);
     vi.unstubAllGlobals();
   });
 });
@@ -374,6 +390,44 @@ describe('Offscreen Text Layout', () => {
     });
     expect(fitted.fontSize).toBe(10);
     expect(fitted.lines).toEqual(['一二三四', '五六七']);
+  });
+
+  it('detects code lines, cleans OCR Al/AI & CJK spacing, and merges stacked paragraphs', () => {
+    expect(isLikelyCodeLine('<SfGrid TValue="OrderData">')).toBe(true);
+    expect(isLikelyCodeLine('const handler = () => { return true; };')).toBe(true);
+    expect(isLikelyCodeLine('AppState.addEventListener("change")')).toBe(true);
+    expect(isLikelyCodeLine('Knows nothing about AI')).toBe(false);
+
+    expect(postProcessOcrText('Reads Al news all day')).toBe('Reads AI news all day');
+    expect(postProcessOcrText('Knows nothing about Al')).toBe('Knows nothing about AI');
+
+    expect(formatTranslatedChinese('“ 我们真的完蛋了！ ”')).toBe('“我们真的完蛋了！”');
+    expect(formatTranslatedChinese('关于AI和React19的说明')).toBe('关于 AI 和 React19 的说明');
+
+    const merged = mergeParagraphRegions(
+      [
+        {
+          text: 'Knows nothing',
+          confidence: 95,
+          medianWordHeight: 20,
+          bbox: { x0: 40, y0: 400, x1: 200, y1: 422 },
+          eraseRects: [{ x0: 40, y0: 400, x1: 200, y1: 422 }]
+        },
+        {
+          text: 'about Al',
+          confidence: 92,
+          medianWordHeight: 20,
+          bbox: { x0: 65, y0: 426, x1: 175, y1: 448 },
+          eraseRects: [{ x0: 65, y0: 426, x1: 175, y1: 448 }]
+        }
+      ],
+      800
+    );
+    expect(merged.length).toBe(1);
+    expect(merged[0].text).toBe('Knows nothing about AI');
+    expect(merged[0].lineCount).toBe(2);
+    expect(merged[0].bbox).toEqual({ x0: 40, y0: 400, x1: 200, y1: 448 });
+    expect(merged[0].eraseRects.length).toBe(2);
   });
 });
 

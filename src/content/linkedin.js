@@ -686,6 +686,27 @@
     const actions = document.createElement('div');
     actions.className = 'lt-img-compare-actions';
 
+    const origUrl = pickBestImageUrl(img);
+    const composedUrl = data.composedDataUrl || data.cleanedDataUrl || origUrl;
+
+    const compareToggleBtn = document.createElement('button');
+    compareToggleBtn.type = 'button';
+    compareToggleBtn.className = 'lt-img-tool-btn lt-img-compare-toggle';
+    compareToggleBtn.title = '切换原图对照（按住空格键临时看原图）';
+    compareToggleBtn.textContent = '对比原图';
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'lt-img-tool-btn lt-img-copy-btn';
+    copyBtn.title = '复制图中译文';
+    copyBtn.textContent = '复制';
+
+    const downloadBtn = document.createElement('button');
+    downloadBtn.type = 'button';
+    downloadBtn.className = 'lt-img-tool-btn lt-img-download-btn';
+    downloadBtn.title = '下载合成图片';
+    downloadBtn.textContent = '下载';
+
     const zoomOutBtn = document.createElement('button');
     zoomOutBtn.type = 'button';
     zoomOutBtn.className = 'lt-img-tool-btn';
@@ -714,6 +735,9 @@
     closeBtn.className = 'lt-img-popover-close';
     closeBtn.textContent = '×';
 
+    actions.appendChild(compareToggleBtn);
+    actions.appendChild(copyBtn);
+    actions.appendChild(downloadBtn);
     actions.appendChild(zoomOutBtn);
     actions.appendChild(zoomLabelBtn);
     actions.appendChild(zoomInBtn);
@@ -731,7 +755,7 @@
     const bgImg = document.createElement('img');
     bgImg.className = 'lt-img-compare-bg';
     bgImg.draggable = false;
-    bgImg.src = data.composedDataUrl || data.cleanedDataUrl || pickBestImageUrl(img);
+    bgImg.src = composedUrl;
     bgImg.style.width = `${Math.round(stageW)}px`;
     bgImg.style.height = `${Math.round(stageH)}px`;
     stage.appendChild(bgImg);
@@ -746,6 +770,9 @@
     let tx = 0;
     let ty = 0;
     let isFullscreen = false;
+    let showOriginal = false;
+    let isPeekingOriginal = false;
+    let copyTimer = null;
     let isDragging = false;
     let dragStartX = 0;
     let dragStartY = 0;
@@ -866,16 +893,91 @@
       stage.classList.remove('lt-is-dragging');
     };
 
-    const onKeyDown = (e) => {
-      if (e.key !== 'Escape') return;
-      if (!floatingComparePopover || floatingComparePopover.style.display !== 'block') return;
-      if (isFullscreen) {
-        setFullscreen(false);
-      } else {
-        closeComparePopover();
+    const setShowOriginal = (nextOrig) => {
+      showOriginal = Boolean(nextOrig);
+      bgImg.src = showOriginal ? origUrl : composedUrl;
+      compareToggleBtn.textContent = showOriginal ? '看译图' : '对比原图';
+    };
+
+    const handleCopyText = async () => {
+      const textToCopy = String(data.translatedText || '').trim();
+      if (!textToCopy) return;
+      let copied = false;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(textToCopy);
+          copied = true;
+        }
+      } catch {}
+      if (!copied) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = textToCopy;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand('copy');
+          ta.remove();
+        } catch {}
+      }
+      if (copied) {
+        if (copyTimer) clearTimeout(copyTimer);
+        copyBtn.textContent = '已复制';
+        copyTimer = setTimeout(() => {
+          copyBtn.textContent = '复制';
+        }, 1500);
       }
     };
 
+    const handleDownloadImage = () => {
+      const a = document.createElement('a');
+      a.href = composedUrl;
+      a.download = 'linkedin-translated.jpg';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    };
+
+    const onKeyDown = (e) => {
+      if (!floatingComparePopover || floatingComparePopover.style.display !== 'block') return;
+      if (e.key === 'Escape') {
+        if (isFullscreen) {
+          setFullscreen(false);
+        } else {
+          closeComparePopover();
+        }
+        return;
+      }
+      if (e.code === 'Space' || e.key === ' ') {
+        const ae = document.activeElement;
+        if (
+          ae &&
+          (ae.tagName === 'INPUT' ||
+            ae.tagName === 'TEXTAREA' ||
+            ae.tagName === 'SELECT' ||
+            ae.isContentEditable)
+        ) {
+          return;
+        }
+        e.preventDefault();
+        if (!isPeekingOriginal) {
+          isPeekingOriginal = true;
+          setShowOriginal(true);
+        }
+      }
+    };
+
+    const onKeyUp = (e) => {
+      if ((e.code === 'Space' || e.key === ' ') && isPeekingOriginal) {
+        isPeekingOriginal = false;
+        setShowOriginal(false);
+      }
+    };
+
+    compareToggleBtn.addEventListener('click', () => setShowOriginal(!showOriginal));
+    copyBtn.addEventListener('click', handleCopyText);
+    downloadBtn.addEventListener('click', handleDownloadImage);
     zoomOutBtn.addEventListener('click', () => zoomAt(1 / 1.2));
     zoomInBtn.addEventListener('click', () => zoomAt(1.2));
     zoomLabelBtn.addEventListener('click', resetView);
@@ -887,6 +989,7 @@
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
 
     compareCleanup = () => {
       stage.removeEventListener('wheel', onWheel);
@@ -895,6 +998,8 @@
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      if (copyTimer) clearTimeout(copyTimer);
       stage.classList.remove('lt-is-dragging');
     };
 
