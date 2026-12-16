@@ -284,16 +284,3 @@
   user-select: none;
 }
 
-.lt-img-compare-text {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  background: transparent;
-  font-weight: 700;
-  line-height: 1.25;
-  overflow: hidden;
-  word-break: break-word;
-  pointer-events: auto;
-}
-

@@ -633,7 +633,7 @@
     const header = document.createElement('div');
     header.className = 'lt-img-compare-header';
     const titleSpan = document.createElement('span');
-    titleSpan.textContent = '译图对照（原图背景 + 对应位置译文）';
+    titleSpan.textContent = '译图对照（中文已合成到图片）';
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'lt-img-popover-close';
@@ -651,35 +651,10 @@
 
     const bgImg = document.createElement('img');
     bgImg.className = 'lt-img-compare-bg';
-    bgImg.src = data.cleanedDataUrl || img.src;
+    bgImg.src = data.composedDataUrl || data.cleanedDataUrl || img.src;
     bgImg.style.width = `${Math.round(stageW)}px`;
     bgImg.style.height = `${Math.round(stageH)}px`;
     stage.appendChild(bgImg);
-
-    const scaleX = stageW / natW;
-    const scaleY = stageH / natH;
-
-    (data.regions || []).forEach((region) => {
-      if (!region.translatedText || !region.bbox) return;
-      const x0 = region.bbox.x0 * scaleX;
-      const y0 = region.bbox.y0 * scaleY;
-      const w = Math.max(24, (region.bbox.x1 - region.bbox.x0) * scaleX);
-      const h = Math.max(18, (region.bbox.y1 - region.bbox.y0) * scaleY);
-
-      const textDiv = document.createElement('div');
-      textDiv.className = 'lt-img-compare-text';
-      textDiv.style.left = `${Math.round(x0)}px`;
-      textDiv.style.top = `${Math.round(y0)}px`;
-      textDiv.style.width = `${Math.round(w)}px`;
-      textDiv.style.minHeight = `${Math.round(h)}px`;
-      textDiv.style.color = region.textColor || '#111827';
-      const estLines = Math.max(1, Math.ceil((region.translatedText.length * 12) / Math.max(w, 40)));
-      const fontSize = Math.max(11, Math.min(20, Math.round((h / estLines) * 0.68)));
-      textDiv.style.fontSize = `${fontSize}px`;
-      textDiv.textContent = region.translatedText;
-      textDiv.title = region.text;
-      stage.appendChild(textDiv);
-    });
 
     floatingComparePopover.appendChild(header);
     floatingComparePopover.appendChild(stage);

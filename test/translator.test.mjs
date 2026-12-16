@@ -13,6 +13,7 @@ import {
   translateImageWithVision,
   translateImageLocalOCR
 } from '../src/background/service-worker.js';
+import { wrapText, fitTextInBox } from '../src/offscreen/text-layout.js';
 
 describe('Cache & Local AI', () => {
   beforeEach(() => {
@@ -115,16 +116,31 @@ describe('Background Translation Engines', () => {
         json: async () => [[['普华永道与 Guidewire', 'PwC and Guidewire']], null, 'en']
       });
     vi.stubGlobal('fetch', mockFetch);
+    const sendMessageMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        imageWidth: 800,
+        imageHeight: 600,
+        cleanedDataUrl: 'data:image/jpeg;base64,AAA',
+        regions: [
+          {
+            text: 'PwC and Guidewire',
+            bbox: { x0: 40, y0: 100, x1: 420, y1: 160 },
+            textColor: 'rgb(0,0,0)'
+          }
+        ]
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        composedDataUrl: 'data:image/jpeg;base64,BBB'
+      });
+
     vi.stubGlobal('chrome', {
       runtime: {
         getURL: (p) => `chrome-extension://test/${p}`,
         getContexts: vi.fn().mockResolvedValue([{ documentUrl: 'chrome-extension://test/src/offscreen/offscreen.html' }]),
-        sendMessage: vi.fn().mockResolvedValue({
-          ok: true,
-          imageWidth: 800,
-          imageHeight: 600,
-          regions: [{ text: 'PwC and Guidewire', bbox: { x0: 40, y0: 100, x1: 420, y1: 160 } }]
-        })
+        sendMessage: sendMessageMock
       },
       offscreen: { createDocument: vi.fn() }
     });
@@ -136,9 +152,38 @@ describe('Background Translation Engines', () => {
     );
     expect(res.usedEngine).toBe('local-ocr-overlay');
     expect(res.imageWidth).toBe(800);
+    expect(res.composedDataUrl).toBe('data:image/jpeg;base64,BBB');
     expect(res.regions[0].translatedText).toBe('普华永道与 Guidewire');
     expect(res.regions[0].bbox).toEqual({ x0: 40, y0: 100, x1: 420, y1: 160 });
+    expect(sendMessageMock).toHaveBeenCalledTimes(2);
+    expect(sendMessageMock.mock.calls[1][0].type).toBe('COMPOSE_IMAGE');
     vi.unstubAllGlobals();
+  });
+});
+
+describe('Offscreen Text Layout', () => {
+  const fakeMeasure = (s, f) => [...s].length * f;
+
+  it('shrinks font size so text fits inside box width and height', () => {
+    const res = fitTextInBox(fakeMeasure, '你好世界你好世界', 80, 20, { maxFont: 18 });
+    expect(res.fontSize).toBeLessThanOrEqual(18);
+    res.lines.forEach((line) => {
+      expect(fakeMeasure(line, res.fontSize)).toBeLessThanOrEqual(80);
+    });
+  });
+
+  it('clamps to minFont and wraps multi-line for long text in a small box', () => {
+    const res = fitTextInBox(fakeMeasure, '这是一段很长的中文翻译文本需要放进小区域内显示', 60, 24, {
+      maxFont: 18,
+      minFont: 8
+    });
+    expect(res.fontSize).toBeGreaterThanOrEqual(8);
+    expect(res.lines.length).toBeGreaterThan(1);
+  });
+
+  it('keeps ASCII tokens intact in wrapText when box is wide enough', () => {
+    const lines = wrapText(fakeMeasure, 'Hello Guidewire world', 120, 10);
+    expect(lines.some((l) => l.includes('Guidewire'))).toBe(true);
   });
 });
 

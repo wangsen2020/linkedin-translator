@@ -165,11 +165,23 @@ export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}
     );
   }
 
+  const composeRes = await chrome.runtime.sendMessage({
+    type: 'COMPOSE_IMAGE',
+    payload: {
+      cleanedDataUrl: ocrRes.cleanedDataUrl,
+      regions: translatedRegions
+    }
+  });
+  if (!composeRes || !composeRes.ok || !composeRes.composedDataUrl) {
+    throw new Error(composeRes?.error || '图片合成失败');
+  }
+
   return {
     usedEngine: 'local-ocr-overlay',
     imageWidth: ocrRes.imageWidth,
     imageHeight: ocrRes.imageHeight,
     cleanedDataUrl: ocrRes.cleanedDataUrl || '',
+    composedDataUrl: composeRes.composedDataUrl,
     regions: translatedRegions,
     translatedText: translatedRegions.map((r) => r.translatedText).join('\n')
   };
