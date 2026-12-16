@@ -169,6 +169,7 @@ export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}
     usedEngine: 'local-ocr-overlay',
     imageWidth: ocrRes.imageWidth,
     imageHeight: ocrRes.imageHeight,
+    cleanedDataUrl: ocrRes.cleanedDataUrl || '',
     regions: translatedRegions,
     translatedText: translatedRegions.map((r) => r.translatedText).join('\n')
   };

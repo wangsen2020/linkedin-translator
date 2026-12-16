@@ -651,7 +651,7 @@
 
     const bgImg = document.createElement('img');
     bgImg.className = 'lt-img-compare-bg';
-    bgImg.src = img.src;
+    bgImg.src = data.cleanedDataUrl || img.src;
     bgImg.style.width = `${Math.round(stageW)}px`;
     bgImg.style.height = `${Math.round(stageH)}px`;
     stage.appendChild(bgImg);
@@ -672,6 +672,7 @@
       textDiv.style.top = `${Math.round(y0)}px`;
       textDiv.style.width = `${Math.round(w)}px`;
       textDiv.style.minHeight = `${Math.round(h)}px`;
+      textDiv.style.color = region.textColor || '#111827';
       const estLines = Math.max(1, Math.ceil((region.translatedText.length * 12) / Math.max(w, 40)));
       const fontSize = Math.max(11, Math.min(20, Math.round((h / estLines) * 0.68)));
       textDiv.style.fontSize = `${fontSize}px`;

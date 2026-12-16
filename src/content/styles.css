@@ -290,13 +290,8 @@
   align-items: center;
   justify-content: flex-start;
   background: transparent;
-  color: #111827;
   font-weight: 700;
   line-height: 1.25;
-  text-shadow:
-    0 0 4px rgba(255, 255, 255, 0.96),
-    0 0 8px rgba(255, 255, 255, 0.92),
-    0 1px 2px rgba(255, 255, 255, 0.95);
   overflow: hidden;
   word-break: break-word;
   pointer-events: auto;
