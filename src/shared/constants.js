@@ -1,12 +1,12 @@
 (function (root) {
-  const APP_VERSION = '0.1.1';
+  const APP_VERSION = '0.1.2';
 
   const DEFAULT_SETTINGS = {
     enabled: true,
     targetLang: 'zh-CN',
     inputTargetLang: 'en',
     engine: 'auto', // 'auto' (Chrome Local -> Google) | 'google' | 'openai'
-    autoTranslateFeed: false,
+    autoTranslateFeed: true,
     autoTranslateChat: true,
     openaiBaseUrl: 'https://api.openai.com/v1',
     openaiApiKey: '',

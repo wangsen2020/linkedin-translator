@@ -83,7 +83,21 @@ describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
     globalThis.Event = dom.window.Event;
 
     const linkedin = require('../src/content/linkedin.js');
-    linkedin.setSettingsForTest({ enabled: true, autoTranslateChat: false, inputTargetLang: 'en' });
+    linkedin.setSettingsForTest({
+      enabled: true,
+      autoTranslateFeed: false,
+      autoTranslateChat: false,
+      targetLang: 'zh-CN',
+      inputTargetLang: 'en'
+    });
+
+    expect(linkedin.isLikelyTargetLanguage('今天分享一下最近的工作进展和心得。', 'zh-CN')).toBe(true);
+    expect(
+      linkedin.isLikelyTargetLanguage(
+        'Deploy an AI workforce for 智线云科技(北京)有限公司, built on technology designed to work.',
+        'zh-CN'
+      )
+    ).toBe(false);
 
     linkedin.scanLinkedInDom(dom.window.document);
     linkedin.scanLinkedInDom(dom.window.document); // second scan must not duplicate

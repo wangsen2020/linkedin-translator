@@ -5,7 +5,7 @@ const DEFAULT_SETTINGS = {
   targetLang: 'zh-CN',
   inputTargetLang: 'en',
   engine: 'auto',
-  autoTranslateFeed: false,
+  autoTranslateFeed: true,
   autoTranslateChat: true,
   openaiBaseUrl: 'https://api.openai.com/v1',
   openaiApiKey: '',

@@ -1,7 +1,8 @@
 (function (root) {
   const { DEFAULT_SETTINGS, STORAGE_KEYS } = root.LTConstants || require('../shared/constants');
   const { getCachedTranslation, setCachedTranslation } = root.LTCache || require('../shared/cache');
-  const { translateWithChromeLocal } = root.LTLocalAI || require('../shared/local-ai');
+  const { detectLanguageLocal, translateWithChromeLocal } =
+    root.LTLocalAI || require('../shared/local-ai');
 
   const TEXT_CONTAINER_SELECTORS = [
     '[data-testid="expandable-text-box"]',
@@ -21,6 +22,78 @@
   let currentSettings = { ...DEFAULT_SETTINGS };
   let intersectionObserver = null;
   let scanTimer = null;
+
+  const MAX_CONCURRENT_TRANSLATIONS = 3;
+  let activeTranslations = 0;
+  const translationQueue = [];
+
+  function enqueueTranslation(task) {
+    return new Promise((resolve, reject) => {
+      translationQueue.push({ task, resolve, reject });
+      drainTranslationQueue();
+    });
+  }
+
+  function drainTranslationQueue() {
+    while (activeTranslations < MAX_CONCURRENT_TRANSLATIONS && translationQueue.length > 0) {
+      const { task, resolve, reject } = translationQueue.shift();
+      activeTranslations += 1;
+      Promise.resolve()
+        .then(task)
+        .then(resolve, reject)
+        .finally(() => {
+          activeTranslations -= 1;
+          drainTranslationQueue();
+        });
+    }
+  }
+
+  function isSameLanguageCode(detected, targetLang) {
+    if (!detected || !targetLang) return false;
+    const d = String(detected).toLowerCase().split('-')[0];
+    const t = String(targetLang).toLowerCase().split('-')[0];
+    return d === t;
+  }
+
+  /**
+   * Fast local heuristic to skip text that is already in the user's native/target language.
+   * @param {string} text
+   * @param {string} targetLang
+   * @returns {boolean}
+   */
+  function isLikelyTargetLanguage(text, targetLang) {
+    const cleaned = String(text || '').trim();
+    if (!cleaned) return true;
+    const base = String(targetLang || 'zh-CN').toLowerCase().split('-')[0];
+
+    const cjkMatches = cleaned.match(/[\u4e00-\u9fff]/g) || [];
+    const kanaMatches = cleaned.match(/[\u3040-\u30ff]/g) || [];
+    const hangulMatches = cleaned.match(/[\uac00-\ud7af]/g) || [];
+    const latinMatches = cleaned.match(/[A-Za-z]/g) || [];
+    const totalLetters = cjkMatches.length + kanaMatches.length + hangulMatches.length + latinMatches.length;
+
+    if (totalLetters === 0) return true;
+
+    if (base === 'zh') {
+      return cjkMatches.length / totalLetters >= 0.3 && kanaMatches.length === 0;
+    }
+    if (base === 'ja') {
+      return kanaMatches.length >= 2 || (cjkMatches.length > 0 && kanaMatches.length > 0);
+    }
+    if (base === 'ko') {
+      return hangulMatches.length / totalLetters >= 0.3;
+    }
+    if (base === 'en') {
+      return (
+        cjkMatches.length === 0 &&
+        kanaMatches.length === 0 &&
+        hangulMatches.length === 0 &&
+        latinMatches.length / totalLetters >= 0.85 &&
+        !/[àáâãäåçèéêëìíîïñòóôõöùúûüýÿ]/i.test(cleaned)
+      );
+    }
+    return false;
+  }
 
   function isMeaningfulText(text) {
     const cleaned = String(text || '').trim();
@@ -58,18 +131,34 @@
       return { ...cached, fromCache: true };
     }
 
-    let result = null;
-    if (engine === 'auto') {
-      result = await translateWithChromeLocal(text, targetLang);
-    }
+    return enqueueTranslation(async () => {
+      if (typeof detectLanguageLocal === 'function') {
+        const detected = await detectLanguageLocal(text);
+        if (isSameLanguageCode(detected, targetLang)) {
+          return { translatedText: text, detectedLang: detected, usedEngine: 'skip', skipped: true };
+        }
+      }
 
-    if (!result) {
-      const remoteEngine = engine === 'openai' ? 'openai' : 'google';
-      result = await requestBackgroundTranslation(text, targetLang, remoteEngine, settings);
-    }
+      let result = null;
+      if (engine === 'auto') {
+        result = await translateWithChromeLocal(text, targetLang);
+      }
 
-    await setCachedTranslation(engine, targetLang, text, result);
-    return { ...result, fromCache: false };
+      if (!result) {
+        const remoteEngine = engine === 'openai' ? 'openai' : 'google';
+        result = await requestBackgroundTranslation(text, targetLang, remoteEngine, settings);
+      }
+
+      if (
+        isSameLanguageCode(result.detectedLang, targetLang) ||
+        String(result.translatedText || '').trim() === String(text || '').trim()
+      ) {
+        return { ...result, skipped: true };
+      }
+
+      await setCachedTranslation(engine, targetLang, text, result);
+      return { ...result, fromCache: false };
+    });
   }
 
   function formatEngineLabel(usedEngine) {
@@ -137,6 +226,10 @@
 
     try {
       const result = await translateTextPipeline(text, currentSettings.targetLang, currentSettings);
+      if (result.skipped) {
+        actionRow.remove();
+        return;
+      }
       const box = renderResultBox(actionRow, result);
       box.classList.remove('lt-result-error');
       box.dataset.targetLang = currentSettings.targetLang;
@@ -153,9 +246,13 @@
   function attachTranslatorToContainer(container) {
     if (!container || container.dataset.ltAttached === '1') return;
     if (container.closest('.lt-result-box, .lt-action-row')) return;
-    if (!isMeaningfulText(extractCleanText(container))) return;
+    const cleanText = extractCleanText(container);
+    if (!isMeaningfulText(cleanText)) return;
 
     container.dataset.ltAttached = '1';
+    if (isLikelyTargetLanguage(cleanText, currentSettings.targetLang)) {
+      return;
+    }
 
     const actionRow = document.createElement('div');
     actionRow.className = 'lt-action-row';
@@ -269,6 +366,7 @@
     if (!text || text.length < 2 || !/[\p{L}\p{N}]/u.test(text)) return;
 
     bubble.dataset.ltChatAttached = '1';
+    if (isLikelyTargetLanguage(text, currentSettings.targetLang)) return;
 
     const translateBubble = async () => {
       if (bubble.dataset.ltChatLoading === '1') return;
@@ -392,6 +490,8 @@
 
   const exported = {
     isMeaningfulText,
+    isLikelyTargetLanguage,
+    isSameLanguageCode,
     extractCleanText,
     translateTextPipeline,
     attachTranslatorToContainer,
