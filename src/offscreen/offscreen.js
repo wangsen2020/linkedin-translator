@@ -1,5 +1,5 @@
 import Tesseract from '../../vendor/tesseract/tesseract.esm.min.js';
-import { fitTextInBox } from './text-layout.js';
+import { fitTextInBox, splitLineByGaps } from './text-layout.js';
 
 const { createWorker } = Tesseract;
 
@@ -45,46 +45,67 @@ function extractCleanLineRegions(blocks, imgW, imgH) {
   (blocks || []).forEach((block) => {
     (block.paragraphs || []).forEach((para) => {
       (para.lines || []).forEach((line) => {
-        const rawText = String(line.text || '')
-          .replace(/\s+/g, ' ')
-          .trim();
-        const nonSpace = rawText.replace(/\s+/g, '');
-        if (nonSpace.length < 2) return;
+        const lineBbox = line.bbox;
+        if (!lineBbox) return;
+        const lineH = Math.max(1, lineBbox.y1 - lineBbox.y0);
+        const rawWords = (line.words || []).filter((w) => w && w.bbox);
 
-        const conf = typeof line.confidence === 'number' ? line.confidence : 0;
-        if (conf < 60) return;
+        const subGroups =
+          rawWords.length > 0
+            ? splitLineByGaps(rawWords, lineH).map((g) => {
+                const confs = g.words.map((w) => (typeof w.confidence === 'number' ? w.confidence : 0));
+                const avgConf = confs.reduce((s, c) => s + c, 0) / Math.max(1, confs.length);
+                return { text: g.text, bbox: g.bbox, confidence: avgConf, words: g.words };
+              })
+            : [
+                {
+                  text: String(line.text || ''),
+                  bbox: lineBbox,
+                  confidence: typeof line.confidence === 'number' ? line.confidence : 0,
+                  words: []
+                }
+              ];
 
-        const alnumCount = (nonSpace.match(/[A-Za-z0-9]/g) || []).length;
-        if (alnumCount / nonSpace.length < 0.6) return;
+        subGroups.forEach((group) => {
+          const rawText = String(group.text || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const nonSpace = rawText.replace(/\s+/g, '');
+          if (nonSpace.length < 2) return;
 
-        if (PURE_NUMBER_OR_AMOUNT_RE.test(nonSpace)) return;
+          if (group.confidence < 55) return;
 
-        const bbox = line.bbox;
-        if (!bbox) return;
-        const bboxW = bbox.x1 - bbox.x0;
-        const bboxH = bbox.y1 - bbox.y0;
-        if (bboxW < 6 || bboxH < 6) return;
-        if (bboxH > imgH * 0.15 || bboxW * bboxH > imgArea * 0.2) return;
+          const alnumCount = (nonSpace.match(/[A-Za-z0-9]/g) || []).length;
+          if (alnumCount / nonSpace.length < 0.6) return;
 
-        const wordRects = (line.words || [])
-          .filter((w) => (typeof w.confidence === 'number' ? w.confidence : 0) >= 50 && w.bbox)
-          .map((w) => ({
-            x0: w.bbox.x0,
-            y0: w.bbox.y0,
-            x1: w.bbox.x1,
-            y1: w.bbox.y1
-          }));
+          if (PURE_NUMBER_OR_AMOUNT_RE.test(nonSpace)) return;
 
-        regions.push({
-          text: rawText,
-          confidence: conf,
-          bbox: {
-            x0: bbox.x0,
-            y0: bbox.y0,
-            x1: bbox.x1,
-            y1: bbox.y1
-          },
-          eraseRects: wordRects.length > 0 ? wordRects : [{ ...bbox }]
+          const bbox = group.bbox;
+          const bboxW = bbox.x1 - bbox.x0;
+          const bboxH = bbox.y1 - bbox.y0;
+          if (bboxW < 6 || bboxH < 6) return;
+          if (bboxH > imgH * 0.15 || bboxW * bboxH > imgArea * 0.2) return;
+
+          const wordRects = (group.words || [])
+            .filter((w) => (typeof w.confidence === 'number' ? w.confidence : 0) >= 50 && w.bbox)
+            .map((w) => ({
+              x0: w.bbox.x0,
+              y0: w.bbox.y0,
+              x1: w.bbox.x1,
+              y1: w.bbox.y1
+            }));
+
+          regions.push({
+            text: rawText,
+            confidence: group.confidence,
+            bbox: {
+              x0: bbox.x0,
+              y0: bbox.y0,
+              x1: bbox.x1,
+              y1: bbox.y1
+            },
+            eraseRects: wordRects.length > 0 ? wordRects : [{ ...bbox }]
+          });
         });
       });
     });

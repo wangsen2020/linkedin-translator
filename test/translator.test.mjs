@@ -13,7 +13,7 @@ import {
   translateImageWithVision,
   translateImageLocalOCR
 } from '../src/background/service-worker.js';
-import { wrapText, fitTextInBox } from '../src/offscreen/text-layout.js';
+import { wrapText, fitTextInBox, splitLineByGaps } from '../src/offscreen/text-layout.js';
 
 describe('Cache & Local AI', () => {
   beforeEach(() => {
@@ -184,6 +184,38 @@ describe('Offscreen Text Layout', () => {
   it('keeps ASCII tokens intact in wrapText when box is wide enough', () => {
     const lines = wrapText(fakeMeasure, 'Hello Guidewire world', 120, 10);
     expect(lines.some((l) => l.includes('Guidewire'))).toBe(true);
+  });
+
+  it('splits wide horizontal gaps into separate regions and keeps tight words together', () => {
+    const twoCols = splitLineByGaps(
+      [
+        { text: '10', bbox: { x0: 10, y0: 100, x1: 35, y1: 120 }, confidence: 90 },
+        { text: 'clients', bbox: { x0: 42, y0: 100, x1: 120, y1: 120 }, confidence: 92 },
+        { text: 'at', bbox: { x0: 126, y0: 100, x1: 145, y1: 120 }, confidence: 91 },
+        { text: '$2,000', bbox: { x0: 152, y0: 100, x1: 200, y1: 120 }, confidence: 88 },
+        { text: '9', bbox: { x0: 400, y0: 100, x1: 415, y1: 120 }, confidence: 90 },
+        { text: 'clients', bbox: { x0: 422, y0: 100, x1: 500, y1: 120 }, confidence: 91 },
+        { text: 'at', bbox: { x0: 506, y0: 100, x1: 525, y1: 120 }, confidence: 89 },
+        { text: '$2,200', bbox: { x0: 532, y0: 100, x1: 600, y1: 120 }, confidence: 90 }
+      ],
+      20
+    );
+    expect(twoCols.length).toBe(2);
+    expect(twoCols[0].text).toBe('10 clients at $2,000');
+    expect(twoCols[0].bbox).toEqual({ x0: 10, y0: 100, x1: 200, y1: 120 });
+    expect(twoCols[1].text).toBe('9 clients at $2,200');
+    expect(twoCols[1].bbox).toEqual({ x0: 400, y0: 100, x1: 600, y1: 120 });
+
+    const oneCol = splitLineByGaps(
+      [
+        { text: 'All', bbox: { x0: 10, y0: 20, x1: 40, y1: 40 }, confidence: 95 },
+        { text: 'that', bbox: { x0: 48, y0: 20, x1: 90, y1: 40 }, confidence: 94 },
+        { text: 'fear.', bbox: { x0: 98, y0: 20, x1: 150, y1: 40 }, confidence: 93 }
+      ],
+      20
+    );
+    expect(oneCol.length).toBe(1);
+    expect(oneCol[0].text).toBe('All that fear.');
   });
 });
 

@@ -594,6 +594,30 @@
   let activeHoverImg = null;
   let hideImgBtnTimer = null;
 
+  function pickBestImageUrl(img) {
+    if (!img) return '';
+    const srcset = String(img.srcset || '').trim();
+    if (srcset) {
+      let bestUrl = '';
+      let bestW = -1;
+      srcset.split(',').forEach((entry) => {
+        const parts = entry.trim().split(/\s+/);
+        if (parts.length >= 2) {
+          const match = parts[1].match(/^(\d+)w$/i);
+          if (match) {
+            const w = Number(match[1]);
+            if (w > bestW) {
+              bestW = w;
+              bestUrl = parts[0];
+            }
+          }
+        }
+      });
+      if (bestUrl) return bestUrl;
+    }
+    return img.currentSrc || img.src || '';
+  }
+
   function renderSideBySideImageOverlay(img, data) {
     if (!document.body) return;
     if (!floatingComparePopover) {
@@ -651,7 +675,7 @@
 
     const bgImg = document.createElement('img');
     bgImg.className = 'lt-img-compare-bg';
-    bgImg.src = data.composedDataUrl || data.cleanedDataUrl || img.src;
+    bgImg.src = data.composedDataUrl || data.cleanedDataUrl || pickBestImageUrl(img);
     bgImg.style.width = `${Math.round(stageW)}px`;
     bgImg.style.height = `${Math.round(stageH)}px`;
     stage.appendChild(bgImg);
@@ -793,7 +817,7 @@
       const response = await chrome.runtime.sendMessage({
         type: 'TRANSLATE_IMAGE',
         payload: {
-          imageUrl: img.src,
+          imageUrl: pickBestImageUrl(img),
           targetLang: currentSettings.targetLang,
           settings: currentSettings
         }

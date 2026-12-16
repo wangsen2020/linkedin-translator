@@ -95,3 +95,51 @@ export function fitTextInBox(measure, text, boxW, boxH, opts = {}) {
     lines: wrapText(measure, text, safeW, minFont)
   };
 }
+
+/**
+ * Split a line's words into horizontal sub-groups when adjacent words have a wide gap
+ * (e.g. two columns on the same horizontal row).
+ *
+ * @param {Array<{ text: string, bbox: { x0: number, y0: number, x1: number, y1: number }, confidence?: number }>} words
+ * @param {number} lineHeight
+ * @returns {Array<{ text: string, bbox: { x0: number, y0: number, x1: number, y1: number }, words: Array }>}
+ */
+export function splitLineByGaps(words, lineHeight) {
+  const valid = (words || [])
+    .filter((w) => w && w.bbox && String(w.text || '').trim().length > 0)
+    .slice()
+    .sort((a, b) => a.bbox.x0 - b.bbox.x0);
+
+  if (valid.length === 0) return [];
+
+  const gapThreshold = Math.max((lineHeight || 16) * 1.5, 20);
+  const groups = [];
+  let curGroup = [valid[0]];
+
+  for (let i = 1; i < valid.length; i += 1) {
+    const prev = valid[i - 1];
+    const next = valid[i];
+    if (next.bbox.x0 - prev.bbox.x1 > gapThreshold) {
+      groups.push(curGroup);
+      curGroup = [next];
+    } else {
+      curGroup.push(next);
+    }
+  }
+  groups.push(curGroup);
+
+  return groups.map((group) => ({
+    text: group
+      .map((w) => String(w.text || '').trim())
+      .filter(Boolean)
+      .join(' '),
+    bbox: {
+      x0: Math.min(...group.map((w) => w.bbox.x0)),
+      y0: Math.min(...group.map((w) => w.bbox.y0)),
+      x1: Math.max(...group.map((w) => w.bbox.x1)),
+      y1: Math.max(...group.map((w) => w.bbox.y1))
+    },
+    words: group
+  }));
+}
+
