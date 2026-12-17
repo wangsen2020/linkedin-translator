@@ -717,6 +717,64 @@ describe('Offscreen Text Layout', () => {
         expect(photoData[idx + 2]).toBeGreaterThanOrEqual(155);
       }
     }
+
+    // 4) Black canvas with diagonal green laser stripes ((x - y) mod 7 <= 1) cut by white text stroke
+    const sw = 56;
+    const sh = 36;
+    const waveData = new Uint8ClampedArray(sw * sh * 4);
+    const isGreenStripe = (x, y) => {
+      const m = (((x - y) % 7) + 7) % 7;
+      return m <= 1;
+    };
+    for (let y = 0; y < sh; y += 1) {
+      for (let x = 0; x < sw; x += 1) {
+        const idx = (y * sw + x) * 4;
+        if (y >= 15 && y <= 20 && x >= 14 && x <= 42) {
+          waveData[idx] = 255;
+          waveData[idx + 1] = 255;
+          waveData[idx + 2] = 255;
+        } else if (isGreenStripe(x, y)) {
+          waveData[idx] = 40;
+          waveData[idx + 1] = 200;
+          waveData[idx + 2] = 60;
+        } else {
+          waveData[idx] = 8;
+          waveData[idx + 1] = 10;
+          waveData[idx + 2] = 8;
+        }
+        waveData[idx + 3] = 255;
+      }
+    }
+
+    inpaintPatch(
+      waveData,
+      sw,
+      sh,
+      { x0: 12, y0: 13, x1: 44, y1: 22 },
+      [8, 10, 8],
+      { isTexturedBg: false, textColorRgb: [255, 255, 255] }
+    );
+
+    let stripeHits = 0;
+    let stripeTotal = 0;
+    let darkGapOk = 0;
+    let darkGapTotal = 0;
+    for (let y = 16; y <= 19; y += 1) {
+      for (let x = 16; x <= 40; x += 1) {
+        const idx = (y * sw + x) * 4;
+        // White stroke completely gone
+        expect(waveData[idx]).toBeLessThanOrEqual(90);
+        if (isGreenStripe(x, y)) {
+          stripeTotal += 1;
+          if (waveData[idx + 1] >= 100) stripeHits += 1;
+        } else if ((((x - y) % 7) + 7) % 7 >= 3 && (((x - y) % 7) + 7) % 7 <= 5) {
+          darkGapTotal += 1;
+          if (waveData[idx + 1] <= 65) darkGapOk += 1;
+        }
+      }
+    }
+    expect(stripeHits / Math.max(1, stripeTotal)).toBeGreaterThanOrEqual(0.8);
+    expect(darkGapOk / Math.max(1, darkGapTotal)).toBeGreaterThanOrEqual(0.8);
   });
 
   it('detects subtle head-to-tail tilt angles, guards divider lines, skips corner logos, and runs oriented inpaint', () => {

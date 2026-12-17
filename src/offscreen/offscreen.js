@@ -511,14 +511,31 @@ function parseRgbString(colorStr) {
 }
 
 function eraseWithCloneInpaint(ctx, rect, pad, imgW, imgH, bgModeRgb, opts = {}) {
+  const hasTextColor = Array.isArray(opts.textColorRgb) && opts.textColorRgb.length >= 3;
+  const margin = hasTextColor
+    ? Math.min(24, Math.max(10, Math.round(Math.max(1, rect.y1 - rect.y0) * 0.55)))
+    : 4;
+
+  const toLocalExcludes = (px0, py0, px1, py1) =>
+    Array.isArray(opts.remainingRects)
+      ? opts.remainingRects
+          .filter((r) => r && r.x1 > px0 && r.x0 < px1 && r.y1 > py0 && r.y0 < py1)
+          .map((r) => ({
+            x0: r.x0 - px0 - 2,
+            y0: r.y0 - py0 - 2,
+            x1: r.x1 - px0 + 2,
+            y1: r.y1 - py0 + 2
+          }))
+      : undefined;
+
   const ob = rect.orientedBox;
   if (ob && Math.abs(ob.angle || 0) >= 0.014) {
     const cosA = Math.abs(Math.cos(ob.angle));
     const sinA = Math.abs(Math.sin(ob.angle));
     const halfW = ob.w / 2 + pad;
     const halfH = ob.h / 2 + pad;
-    const extX = Math.ceil(halfW * cosA + halfH * sinA) + 6;
-    const extY = Math.ceil(halfW * sinA + halfH * cosA) + 6;
+    const extX = Math.ceil(halfW * cosA + halfH * sinA) + margin + 2;
+    const extY = Math.ceil(halfW * sinA + halfH * cosA) + margin + 2;
     const px0 = Math.max(0, Math.floor(ob.cx - extX));
     const py0 = Math.max(0, Math.floor(ob.cy - extY));
     const px1 = Math.min(imgW, Math.ceil(ob.cx + extX));
@@ -527,7 +544,10 @@ function eraseWithCloneInpaint(ctx, rect, pad, imgW, imgH, bgModeRgb, opts = {})
     const ph = Math.max(1, py1 - py0);
 
     const imgData = ctx.getImageData(px0, py0, pw, ph);
-    inpaintOrientedPatch(imgData.data, pw, ph, px0, py0, ob, pad, bgModeRgb, opts);
+    inpaintOrientedPatch(imgData.data, pw, ph, px0, py0, ob, pad, bgModeRgb, {
+      ...opts,
+      excludeRects: toLocalExcludes(px0, py0, px1, py1)
+    });
     ctx.putImageData(imgData, px0, py0);
     return;
   }
@@ -538,10 +558,10 @@ function eraseWithCloneInpaint(ctx, rect, pad, imgW, imgH, bgModeRgb, opts = {})
   const iy1 = Math.min(imgH, Math.ceil(rect.y1 + pad));
   if (ix1 <= ix0 || iy1 <= iy0) return;
 
-  const px0 = Math.max(0, ix0 - 4);
-  const py0 = Math.max(0, iy0 - 4);
-  const px1 = Math.min(imgW, ix1 + 4);
-  const py1 = Math.min(imgH, iy1 + 4);
+  const px0 = Math.max(0, ix0 - margin);
+  const py0 = Math.max(0, iy0 - margin);
+  const px1 = Math.min(imgW, ix1 + margin);
+  const py1 = Math.min(imgH, iy1 + margin);
   const pw = Math.max(1, px1 - px0);
   const ph = Math.max(1, py1 - py0);
 
@@ -552,7 +572,10 @@ function eraseWithCloneInpaint(ctx, rect, pad, imgW, imgH, bgModeRgb, opts = {})
     imgData.height,
     { x0: ix0 - px0, y0: iy0 - py0, x1: ix1 - px0, y1: iy1 - py0 },
     bgModeRgb,
-    opts
+    {
+      ...opts,
+      excludeRects: toLocalExcludes(px0, py0, px1, py1)
+    }
   );
   ctx.putImageData(imgData, px0, py0);
 }
@@ -1015,7 +1038,8 @@ function buildInpaintedBackground(srcCanvas, regions) {
   ctx.drawImage(srcCanvas, 0, 0);
 
   // Sample colors, alignment safe bounds, and glyph metrics first before mutating canvas pixels
-  const prepared = regions.map((region) => {
+  const flatOps = [];
+  regions.forEach((region) => {
     const bgInfo = sampleDominantBorderColor(ctx, region.bbox, w, h);
     region.bgColor = bgInfo.rgb;
     region.isTexturedBg = bgInfo.isTextured;
@@ -1030,24 +1054,27 @@ function buildInpaintedBackground(srcCanvas, regions) {
 
     const textColorRgb = parseRgbString(region.textColor);
     const pad = Math.min(6, Math.max(3, Math.round((region.medianWordHeight || 14) * 0.22)));
-    const eraseOps = region.eraseRects.map((rect) => {
+    region.eraseRects.forEach((rect) => {
       const rectBg = sampleDominantBorderColor(ctx, rect, w, h);
-      return {
+      flatOps.push({
         rect,
         pad,
         rectBg,
         textColorRgb,
         isTexturedBg: Boolean(region.isTexturedBg || rectBg.isTextured)
-      };
+      });
     });
-    return eraseOps;
   });
 
-  prepared.forEach((eraseOps) => {
-    eraseOps.forEach(({ rect, pad, rectBg, textColorRgb, isTexturedBg }) => {
-      eraseWithCloneInpaint(ctx, rect, pad, w, h, rectBg.rgb, { textColorRgb, isTexturedBg });
+  for (let i = 0; i < flatOps.length; i += 1) {
+    const op = flatOps[i];
+    const remainingRects = flatOps.slice(i + 1).map((o) => o.rect);
+    eraseWithCloneInpaint(ctx, op.rect, op.pad, w, h, op.rectBg.rgb, {
+      textColorRgb: op.textColorRgb,
+      isTexturedBg: op.isTexturedBg,
+      remainingRects
     });
-  });
+  }
 
   return canvas.toDataURL('image/jpeg', 0.95);
 }
@@ -1361,12 +1388,27 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return res;
       };
 
+      const lineColorCache = new WeakMap();
+      const getLineTextColorRgb = (r) => {
+        if (lineColorCache.has(r)) return lineColorCache.get(r);
+        const bgInfo = sampleDominantBorderColor(srcCtx, r.bbox, img.naturalWidth, img.naturalHeight);
+        const rects = Array.isArray(r.eraseRects) && r.eraseRects.length > 0 ? r.eraseRects : [r.bbox];
+        const colStr = sampleTextColor(srcCtx, rects, bgInfo.rgb, img.naturalWidth, img.naturalHeight);
+        const rgb = parseRgbString(colStr);
+        lineColorCache.set(r, rgb);
+        return rgb;
+      };
+
       regions = mergeParagraphRegions(regions, img.naturalWidth, {
         canMergeSameLine: (a, b) =>
           !hasVerticalDividerBetween(srcCtx, a, b, img.naturalWidth, img.naturalHeight),
-        canMerge: (a, b) =>
-          !hasDividerBetweenLines(srcCtx, a, b, img.naturalWidth, img.naturalHeight) &&
-          !(isBulletLine(a) && isBulletLine(b))
+        canMerge: (a, b) => {
+          if (hasDividerBetweenLines(srcCtx, a, b, img.naturalWidth, img.naturalHeight)) return false;
+          if (isBulletLine(a) && isBulletLine(b)) return false;
+          const ca = getLineTextColorRgb(a);
+          const cb = getLineTextColorRgb(b);
+          return Math.hypot(ca[0] - cb[0], ca[1] - cb[1], ca[2] - cb[2]) < 95;
+        }
       });
       const cleanedDataUrl = buildInpaintedBackground(srcCanvas, regions);
 

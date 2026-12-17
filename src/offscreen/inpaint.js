@@ -288,6 +288,440 @@ function onionPeelHarmonicInpaint(patchData, patchW, patchH, fullMask, innerDila
   }
 }
 
+function hasDirectionalPattern(patchData, patchW, patchH, fullMask, invalidSeedMask) {
+  let validCount = 0;
+  let strongCount = 0;
+
+  for (let y = 1; y < patchH - 1; y += 1) {
+    for (let x = 1; x < patchW - 1; x += 1) {
+      let cleanNeighborhood = true;
+      const lums = new Float32Array(9);
+      let k = 0;
+      for (let dy = -1; dy <= 1 && cleanNeighborhood; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const np = (y + dy) * patchW + (x + dx);
+          if (fullMask[np] || (invalidSeedMask && invalidSeedMask[np])) {
+            cleanNeighborhood = false;
+            break;
+          }
+          const pIdx = np * 4;
+          lums[k] = 0.299 * patchData[pIdx] + 0.587 * patchData[pIdx + 1] + 0.114 * patchData[pIdx + 2];
+          k += 1;
+        }
+      }
+      if (!cleanNeighborhood) continue;
+
+      validCount += 1;
+      const gx = lums[2] + 2 * lums[5] + lums[8] - (lums[0] + 2 * lums[3] + lums[6]);
+      const gy = lums[6] + 2 * lums[7] + lums[8] - (lums[0] + 2 * lums[1] + lums[2]);
+      const mag = Math.hypot(gx, gy) / 4;
+      if (mag >= 32) {
+        strongCount += 1;
+      }
+    }
+  }
+
+  return validCount >= 24 && strongCount / validCount >= 0.025;
+}
+
+function localPatchMatchInpaint(
+  patchData,
+  origData,
+  patchW,
+  patchH,
+  fullMask,
+  innerDilateMask,
+  invalidSeedMask,
+  patchRadius
+) {
+  const total = patchW * patchH;
+  const R = patchRadius;
+  const validSource = new Uint8Array(total);
+  const validX = [];
+  const validY = [];
+
+  for (let sy = R; sy < patchH - R; sy += 1) {
+    for (let sx = R; sx < patchW - R; sx += 1) {
+      let ok = true;
+      for (let dy = -R; dy <= R && ok; dy += 1) {
+        const rowOff = (sy + dy) * patchW;
+        for (let dx = -R; dx <= R; dx += 1) {
+          const sp = rowOff + (sx + dx);
+          if (fullMask[sp] || (invalidSeedMask && invalidSeedMask[sp])) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      if (ok) {
+        validSource[sy * patchW + sx] = 1;
+        validX.push(sx);
+        validY.push(sy);
+      }
+    }
+  }
+
+  const validCount = validX.length;
+  if (validCount < 8) return;
+
+  const targetIndexMap = new Int32Array(total);
+  targetIndexMap.fill(-1);
+  const targetX = [];
+  const targetY = [];
+  const targetP = [];
+
+  for (let y = 0; y < patchH; y += 1) {
+    for (let x = 0; x < patchW; x += 1) {
+      const p = y * patchW + x;
+      if (fullMask[p]) {
+        targetIndexMap[p] = targetP.length;
+        targetX.push(x);
+        targetY.push(y);
+        targetP.push(p);
+      }
+    }
+  }
+
+  const targetCount = targetP.length;
+  if (targetCount === 0) return;
+
+  const curR = new Float32Array(total);
+  const curG = new Float32Array(total);
+  const curB = new Float32Array(total);
+  const knownMask = new Uint8Array(total);
+  for (let p = 0; p < total; p += 1) {
+    const pIdx = p * 4;
+    curR[p] = patchData[pIdx];
+    curG[p] = patchData[pIdx + 1];
+    curB[p] = patchData[pIdx + 2];
+    knownMask[p] = fullMask[p] ? 0 : 1;
+  }
+
+  let seed = 1337;
+  const randInt = (max) => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed % max;
+  };
+
+  const nnfX = new Int16Array(total);
+  const nnfY = new Int16Array(total);
+  const nnfD = new Float32Array(total);
+  nnfD.fill(Infinity);
+
+  const evalMaskedPatchDist = (tx, ty, sx, sy, bestDist) => {
+    const ddx = sx - tx;
+    const ddy = sy - ty;
+    const spatialPenalty = 0.08 * (ddx * ddx + ddy * ddy);
+    if (spatialPenalty >= bestDist) return Infinity;
+
+    let errSum = 0;
+    let weightSum = 0;
+
+    for (let dy = -R; dy <= R; dy += 1) {
+      const ny = ty + dy;
+      if (ny < 0 || ny >= patchH) continue;
+      const syRow = (sy + dy) * patchW;
+      const tyRow = ny * patchW;
+      for (let dx = -R; dx <= R; dx += 1) {
+        const nx = tx + dx;
+        if (nx < 0 || nx >= patchW) continue;
+        const tp = tyRow + nx;
+        if (!knownMask[tp] || (invalidSeedMask && invalidSeedMask[tp])) continue;
+
+        const spIdx = (syRow + (sx + dx)) * 4;
+        const w = fullMask[tp] ? 1.0 : 2.5;
+        const dr = (fullMask[tp] ? curR[tp] : origData[tp * 4]) - origData[spIdx];
+        const dg = (fullMask[tp] ? curG[tp] : origData[tp * 4 + 1]) - origData[spIdx + 1];
+        const db = (fullMask[tp] ? curB[tp] : origData[tp * 4 + 2]) - origData[spIdx + 2];
+        errSum += w * (dr * dr + dg * dg + db * db);
+        weightSum += w;
+      }
+    }
+
+    if (weightSum === 0) return Infinity;
+    return errSum / weightSum + spatialPenalty;
+  };
+
+  const tryCell = (tp, tx, ty, cx, cy) => {
+    if (cx < R || cx >= patchW - R || cy < R || cy >= patchH - R) return;
+    if (!validSource[cy * patchW + cx]) return;
+    const d = evalMaskedPatchDist(tx, ty, cx, cy, nnfD[tp]);
+    if (d < nnfD[tp]) {
+      nnfX[tp] = cx;
+      nnfY[tp] = cy;
+      nnfD[tp] = d;
+    }
+  };
+
+  const maxSearchRad = Math.max(4, Math.max(patchW, patchH));
+  const cardDist = R * 2 + 2;
+  const cardOffsets = [
+    [0, -cardDist],
+    [0, cardDist],
+    [-cardDist, 0],
+    [cardDist, 0],
+    [-cardDist, -cardDist],
+    [cardDist, -cardDist],
+    [-cardDist, cardDist],
+    [cardDist, cardDist]
+  ];
+
+  // Phase 1: Layer-by-layer masked PatchMatch from known photo boundary inward
+  // Ignore unknown interior pixels so thin lines keep exact phase alignment (zero blur bias).
+  for (let layer = 0; layer < 20; layer += 1) {
+    const layerCells = [];
+    for (let ti = 0; ti < targetCount; ti += 1) {
+      const p = targetP[ti];
+      if (knownMask[p]) continue;
+      const tx = targetX[ti];
+      const ty = targetY[ti];
+      let hasKnownNeighbor = false;
+      for (let dy = -1; dy <= 1 && !hasKnownNeighbor; dy += 1) {
+        const ny = ty + dy;
+        if (ny < 0 || ny >= patchH) continue;
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = tx + dx;
+          if (nx < 0 || nx >= patchW) continue;
+          const np = ny * patchW + nx;
+          if (knownMask[np] && !(invalidSeedMask && invalidSeedMask[np])) {
+            hasKnownNeighbor = true;
+            break;
+          }
+        }
+      }
+      if (hasKnownNeighbor) layerCells.push(ti);
+    }
+
+    if (layerCells.length === 0) break;
+
+    for (let k = 0; k < layerCells.length; k += 1) {
+      const ti = layerCells[k];
+      const tp = targetP[ti];
+      const tx = targetX[ti];
+      const ty = targetY[ti];
+
+      // Seed from already-matched neighboring pixels in previous or current layers
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const ny = ty + dy;
+        if (ny < 0 || ny >= patchH) continue;
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = tx + dx;
+          if (nx < 0 || nx >= patchW) continue;
+          const np = ny * patchW + nx;
+          if (knownMask[np] && fullMask[np]) {
+            tryCell(tp, tx, ty, nnfX[np] - dx, nnfY[np] - dy);
+          }
+        }
+      }
+      for (let c = 0; c < cardOffsets.length; c += 1) {
+        tryCell(tp, tx, ty, tx + cardOffsets[c][0], ty + cardOffsets[c][1]);
+      }
+      for (let r = 0; r < 6; r += 1) {
+        const ri = randInt(validCount);
+        tryCell(tp, tx, ty, validX[ri], validY[ri]);
+      }
+      for (let rad = maxSearchRad; rad >= 2; rad = Math.floor(rad / 2)) {
+        if (nnfD[tp] === Infinity) break;
+        const rx = nnfX[tp] + randInt(rad * 2 + 1) - rad;
+        const ry = nnfY[tp] + randInt(rad * 2 + 1) - rad;
+        tryCell(tp, tx, ty, rx, ry);
+      }
+    }
+
+    // Reverse scan propagation within the same layer so horizontal line structures lock across the peel
+    for (let k = layerCells.length - 1; k >= 0; k -= 1) {
+      const ti = layerCells[k];
+      const tp = targetP[ti];
+      const tx = targetX[ti];
+      const ty = targetY[ti];
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const ny = ty + dy;
+        if (ny < 0 || ny >= patchH) continue;
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = tx + dx;
+          if (nx < 0 || nx >= patchW) continue;
+          const np = ny * patchW + nx;
+          if (fullMask[np] && nnfD[np] < Infinity) {
+            tryCell(tp, tx, ty, nnfX[np] - dx, nnfY[np] - dy);
+          }
+        }
+      }
+    }
+
+    for (let k = 0; k < layerCells.length; k += 1) {
+      const ti = layerCells[k];
+      const tp = targetP[ti];
+      if (nnfD[tp] < Infinity) {
+        const spIdx = (nnfY[tp] * patchW + nnfX[tp]) * 4;
+        curR[tp] = origData[spIdx];
+        curG[tp] = origData[spIdx + 1];
+        curB[tp] = origData[spIdx + 2];
+      }
+      knownMask[tp] = 1;
+    }
+  }
+
+  // Ensure every target pixel is marked known before global EM refinement
+  for (let ti = 0; ti < targetCount; ti += 1) {
+    knownMask[targetP[ti]] = 1;
+  }
+
+  // Phase 2: 2 alternating EM PatchMatch refinement + weighted patch voting iterations
+  const voteR = new Float32Array(total);
+  const voteG = new Float32Array(total);
+  const voteB = new Float32Array(total);
+  const voteW = new Float32Array(total);
+
+  for (let round = 0; round < 2; round += 1) {
+    for (let ti = 0; ti < targetCount; ti += 1) {
+      const tp = targetP[ti];
+      nnfD[tp] =
+        nnfD[tp] < Infinity
+          ? evalMaskedPatchDist(targetX[ti], targetY[ti], nnfX[tp], nnfY[tp], Infinity)
+          : Infinity;
+      if (nnfD[tp] === Infinity) {
+        const r0 = randInt(validCount);
+        nnfX[tp] = validX[r0];
+        nnfY[tp] = validY[r0];
+        nnfD[tp] = evalMaskedPatchDist(targetX[ti], targetY[ti], nnfX[tp], nnfY[tp], Infinity);
+      }
+    }
+
+    for (let iter = 0; iter < 2; iter += 1) {
+      const forward = iter % 2 === 0;
+      const start = forward ? 0 : targetCount - 1;
+      const end = forward ? targetCount : -1;
+      const step = forward ? 1 : -1;
+
+      for (let ti = start; ti !== end; ti += step) {
+        const tx = targetX[ti];
+        const ty = targetY[ti];
+        const tp = targetP[ti];
+
+        if (forward) {
+          if (tx > 0 && fullMask[tp - 1]) tryCell(tp, tx, ty, nnfX[tp - 1] + 1, nnfY[tp - 1]);
+          if (ty > 0 && fullMask[tp - patchW]) tryCell(tp, tx, ty, nnfX[tp - patchW], nnfY[tp - patchW] + 1);
+        } else {
+          if (tx + 1 < patchW && fullMask[tp + 1]) tryCell(tp, tx, ty, nnfX[tp + 1] - 1, nnfY[tp + 1]);
+          if (ty + 1 < patchH && fullMask[tp + patchW]) {
+            tryCell(tp, tx, ty, nnfX[tp + patchW], nnfY[tp + patchW] - 1);
+          }
+        }
+
+        let probes = 0;
+        for (let rad = maxSearchRad; rad >= 2 && probes < 4; rad = Math.floor(rad / 2)) {
+          const rx = nnfX[tp] + randInt(rad * 2 + 1) - rad;
+          const ry = nnfY[tp] + randInt(rad * 2 + 1) - rad;
+          tryCell(tp, tx, ty, rx, ry);
+          probes += 1;
+        }
+      }
+    }
+
+    voteR.fill(0);
+    voteG.fill(0);
+    voteB.fill(0);
+    voteW.fill(0);
+
+    for (let ti = 0; ti < targetCount; ti += 1) {
+      const tx = targetX[ti];
+      const ty = targetY[ti];
+      const tpCenter = targetP[ti];
+      const sx = nnfX[tpCenter];
+      const sy = nnfY[tpCenter];
+      const w = 1 / (1 + nnfD[tpCenter] / 1200);
+
+      for (let dy = -R; dy <= R; dy += 1) {
+        const ny = ty + dy;
+        if (ny < 0 || ny >= patchH) continue;
+        const syRow = (sy + dy) * patchW;
+        const tyRow = ny * patchW;
+        for (let dx = -R; dx <= R; dx += 1) {
+          const nx = tx + dx;
+          if (nx < 0 || nx >= patchW) continue;
+          const tp = tyRow + nx;
+          if (!fullMask[tp]) continue;
+          const spIdx = (syRow + (sx + dx)) * 4;
+          voteR[tp] += origData[spIdx] * w;
+          voteG[tp] += origData[spIdx + 1] * w;
+          voteB[tp] += origData[spIdx + 2] * w;
+          voteW[tp] += w;
+        }
+      }
+    }
+
+    for (let ti = 0; ti < targetCount; ti += 1) {
+      const p = targetP[ti];
+      if (voteW[p] > 0) {
+        curR[p] = voteR[p] / voteW[p];
+        curG[p] = voteG[p] / voteW[p];
+        curB[p] = voteB[p] / voteW[p];
+      }
+    }
+  }
+
+  for (let ti = 0; ti < targetCount; ti += 1) {
+    const p = targetP[ti];
+    const pIdx = p * 4;
+    if (innerDilateMask[p]) {
+      patchData[pIdx] = Math.round(curR[p]);
+      patchData[pIdx + 1] = Math.round(curG[p]);
+      patchData[pIdx + 2] = Math.round(curB[p]);
+    } else {
+      patchData[pIdx] = Math.round(curR[p] * 0.78 + origData[pIdx] * 0.22);
+      patchData[pIdx + 1] = Math.round(curG[p] * 0.78 + origData[pIdx + 1] * 0.22);
+      patchData[pIdx + 2] = Math.round(curB[p] * 0.78 + origData[pIdx + 2] * 0.22);
+    }
+  }
+}
+
+function markExcludeRects(mask, patchW, patchH, excludeRects) {
+  if (!Array.isArray(excludeRects)) return;
+  excludeRects.forEach((er) => {
+    if (!er) return;
+    const ex0 = Math.max(0, Math.floor(er.x0));
+    const ey0 = Math.max(0, Math.floor(er.y0));
+    const ex1 = Math.min(patchW, Math.ceil(er.x1));
+    const ey1 = Math.min(patchH, Math.ceil(er.y1));
+    for (let y = ey0; y < ey1; y += 1) {
+      const rowOff = y * patchW;
+      for (let x = ex0; x < ex1; x += 1) {
+        mask[rowOff + x] = 1;
+      }
+    }
+  });
+}
+
+function computeNonBgPatternRatio(patchData, patchW, patchH, patchCoreMask, modeRgb, textColorRgb, excludeRects) {
+  const total = patchW * patchH;
+  const dilatedCore = dilateMask(patchCoreMask, patchW, patchH, 2);
+  const excluded = new Uint8Array(total);
+  markExcludeRects(excluded, patchW, patchH, excludeRects);
+
+  const [mr, mg, mb] = modeRgb;
+  const [tr, tg, tb] = textColorRgb;
+  let validBgCount = 0;
+  let patternCount = 0;
+
+  for (let p = 0; p < total; p += 1) {
+    if (dilatedCore[p] || excluded[p]) continue;
+    const pIdx = p * 4;
+    const r = patchData[pIdx];
+    const g = patchData[pIdx + 1];
+    const b = patchData[pIdx + 2];
+    if (colorDist(r, g, b, tr, tg, tb) <= 55) continue;
+    validBgCount += 1;
+    if (colorDist(r, g, b, mr, mg, mb) >= 40) {
+      patternCount += 1;
+    }
+  }
+
+  return validBgCount > 0 ? patternCount / validBgCount : 0;
+}
+
 function inpaintTexturedStrokes(
   patchData,
   patchW,
@@ -298,9 +732,11 @@ function inpaintTexturedStrokes(
   innerW,
   innerH,
   textColorRgb,
-  strokeDilate
+  strokeDilate,
+  opts = {}
 ) {
   const total = patchW * patchH;
+  const origData = new Uint8ClampedArray(patchData);
   const patchMask = new Uint8Array(total);
   for (let ly = 0; ly < innerH; ly += 1) {
     const gy = innerY0 + ly;
@@ -319,15 +755,31 @@ function inpaintTexturedStrokes(
   const invalidSeedMask = new Uint8Array(total);
   const [tr, tg, tb] = textColorRgb;
 
+  markExcludeRects(invalidSeedMask, patchW, patchH, opts.excludeRects);
+
   for (let p = 0; p < total; p += 1) {
     if (fullMask[p]) continue;
     const pIdx = p * 4;
-    if (colorDist(patchData[pIdx], patchData[pIdx + 1], patchData[pIdx + 2], tr, tg, tb) <= 55) {
+    if (colorDist(origData[pIdx], origData[pIdx + 1], origData[pIdx + 2], tr, tg, tb) <= 55) {
       invalidSeedMask[p] = 1;
     }
   }
 
   onionPeelHarmonicInpaint(patchData, patchW, patchH, fullMask, innerDilateMask, invalidSeedMask);
+
+  if (hasDirectionalPattern(origData, patchW, patchH, fullMask, invalidSeedMask)) {
+    const patchRadius = innerH >= 26 ? 3 : 2;
+    localPatchMatchInpaint(
+      patchData,
+      origData,
+      patchW,
+      patchH,
+      fullMask,
+      innerDilateMask,
+      invalidSeedMask,
+      patchRadius
+    );
+  }
 }
 
 /**
@@ -382,11 +834,7 @@ export function inpaintPatch(patchData, patchW, patchH, innerRect, bgModeRgb, op
   }
 
   const missingRatio = missingCols / w;
-  if (
-    Array.isArray(opts.textColorRgb) &&
-    opts.textColorRgb.length >= 3 &&
-    (opts.isTexturedBg === true || missingRatio > 0.35)
-  ) {
+  if (Array.isArray(opts.textColorRgb) && opts.textColorRgb.length >= 3) {
     const textTolerance = opts.textTolerance ?? 78;
     const [tr, tg, tb] = opts.textColorRgb;
     const coreMask = new Uint8Array(w * h);
@@ -401,10 +849,33 @@ export function inpaintPatch(patchData, patchW, patchH, innerRect, bgModeRgb, op
         }
       }
     }
+
     if (hasStroke) {
-      const strokeDilate = opts.dilateRadius ?? (h >= 28 ? 3 : 2);
-      inpaintTexturedStrokes(patchData, patchW, patchH, coreMask, x0, y0, w, h, opts.textColorRgb, strokeDilate);
-      return patchData;
+      let nonBgPatternRatio = 0;
+      if (opts.isTexturedBg !== true && missingRatio <= 0.35) {
+        const fullCoreMask = new Uint8Array(patchW * patchH);
+        for (let ly = 0; ly < h; ly += 1) {
+          const gy = y0 + ly;
+          for (let lx = 0; lx < w; lx += 1) {
+            if (coreMask[ly * w + lx]) fullCoreMask[gy * patchW + (x0 + lx)] = 1;
+          }
+        }
+        nonBgPatternRatio = computeNonBgPatternRatio(
+          patchData,
+          patchW,
+          patchH,
+          fullCoreMask,
+          modeRgb,
+          opts.textColorRgb,
+          opts.excludeRects
+        );
+      }
+
+      if (opts.isTexturedBg === true || missingRatio > 0.35 || nonBgPatternRatio >= 0.04) {
+        const strokeDilate = opts.dilateRadius ?? (h >= 28 ? 3 : 2);
+        inpaintTexturedStrokes(patchData, patchW, patchH, coreMask, x0, y0, w, h, opts.textColorRgb, strokeDilate, opts);
+        return patchData;
+      }
     }
   }
 
@@ -519,14 +990,11 @@ export function inpaintOrientedPatch(
   }
 
   const missingRatio = missingCols / uLen;
-  if (
-    Array.isArray(opts.textColorRgb) &&
-    opts.textColorRgb.length >= 3 &&
-    (opts.isTexturedBg === true || missingRatio > 0.35)
-  ) {
+  if (Array.isArray(opts.textColorRgb) && opts.textColorRgb.length >= 3) {
     const textTolerance = opts.textTolerance ?? 78;
     const [tr, tg, tb] = opts.textColorRgb;
     const coreMask = new Uint8Array(patchW * patchH);
+    const inOrientedBox = new Uint8Array(patchW * patchH);
     let hasStroke = false;
     for (let py = 0; py < patchH; py += 1) {
       const dy = patchOriginY + py - cy;
@@ -536,6 +1004,7 @@ export function inpaintOrientedPatch(
         const v = -dx * sinA + dy * cosA;
         if (Math.abs(u) <= wHalf && Math.abs(v) <= hHalf) {
           const mIdx = py * patchW + px;
+          inOrientedBox[mIdx] = 1;
           const pIdx = mIdx * 4;
           if (colorDist(patchData[pIdx], patchData[pIdx + 1], patchData[pIdx + 2], tr, tg, tb) <= textTolerance) {
             coreMask[mIdx] = 1;
@@ -544,10 +1013,26 @@ export function inpaintOrientedPatch(
         }
       }
     }
+
     if (hasStroke) {
-      const strokeDilate = opts.dilateRadius ?? (h >= 28 ? 3 : 2);
-      inpaintTexturedStrokes(patchData, patchW, patchH, coreMask, 0, 0, patchW, patchH, opts.textColorRgb, strokeDilate);
-      return patchData;
+      const nonBgPatternRatio =
+        opts.isTexturedBg !== true && missingRatio <= 0.35
+          ? computeNonBgPatternRatio(
+              patchData,
+              patchW,
+              patchH,
+              coreMask,
+              modeRgb,
+              opts.textColorRgb,
+              opts.excludeRects
+            )
+          : 0;
+
+      if (opts.isTexturedBg === true || missingRatio > 0.35 || nonBgPatternRatio >= 0.04) {
+        const strokeDilate = opts.dilateRadius ?? (h >= 28 ? 3 : 2);
+        inpaintTexturedStrokes(patchData, patchW, patchH, coreMask, 0, 0, patchW, patchH, opts.textColorRgb, strokeDilate, opts);
+        return patchData;
+      }
     }
   }
 
