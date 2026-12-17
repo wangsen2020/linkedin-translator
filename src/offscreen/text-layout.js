@@ -701,14 +701,18 @@ function mergeOrientedBoxes(sorted, angle) {
 
 /**
  * Merge horizontally adjacent fragments sitting on the same visual line
- * (e.g. edge-clipped bottom ticker tails) while keeping distant columns separate.
+ * (e.g. edge-clipped bottom ticker tails) while keeping distant columns or
+ * regions separated by a divider/background boundary separate.
  *
  * @param {Array} regions
+ * @param {{ canMergeSameLine?: (a: object, b: object) => boolean }} [opts]
  * @returns {Array}
  */
-export function mergeSameLineRegions(regions) {
+export function mergeSameLineRegions(regions, opts = {}) {
   const valid = (regions || []).filter((r) => r && r.bbox);
   if (valid.length <= 1) return valid.map((r) => ({ ...r }));
+  const canMergeSameLine =
+    typeof opts.canMergeSameLine === 'function' ? opts.canMergeSameLine : null;
 
   const sorted = valid
     .map((r) => ({ ...r }))
@@ -769,8 +773,9 @@ export function mergeSameLineRegions(regions) {
         if (
           perpDiff <= Math.min(hA, hB) * 0.45 &&
           gapX >= -4 &&
-          gapX <= Math.max(hA, hB) * 2.4 &&
-          gapX < bestGapX
+          gapX <= Math.max(hA, hB) * 1.8 &&
+          gapX < bestGapX &&
+          (!canMergeSameLine || canMergeSameLine(cur, cand))
         ) {
           bestGapX = gapX;
           bestIdx = j;
@@ -831,11 +836,11 @@ export function mergeSameLineRegions(regions) {
  *
  * @param {Array} regions
  * @param {number} imgW
- * @param {{ canMerge?: (a: object, b: object) => boolean }} [opts]
+ * @param {{ canMerge?: (a: object, b: object) => boolean, canMergeSameLine?: (a: object, b: object) => boolean }} [opts]
  * @returns {Array}
  */
 export function mergeParagraphRegions(regions, imgW, opts = {}) {
-  const list = mergeSameLineRegions(regions);
+  const list = mergeSameLineRegions(regions, { canMergeSameLine: opts.canMergeSameLine });
   if (list.length === 0) return [];
   inferRegionAlignments(list, imgW, opts);
 

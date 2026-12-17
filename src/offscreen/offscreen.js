@@ -665,6 +665,92 @@ function hasDividerBetweenLines(ctx, lineA, lineB, imgW, imgH) {
   return false;
 }
 
+function hasVerticalDividerBetween(ctx, regionA, regionB, imgW, imgH) {
+  if (!regionA?.bbox || !regionB?.bbox) return false;
+  const bgA = sampleDominantBorderColor(ctx, regionA.bbox, imgW, imgH).rgb;
+  const bgB = sampleDominantBorderColor(ctx, regionB.bbox, imgW, imgH).rgb;
+  if (Math.hypot(bgA[0] - bgB[0], bgA[1] - bgB[1], bgA[2] - bgB[2]) >= 40) {
+    return true;
+  }
+
+  const leftRegion = regionA.bbox.x0 <= regionB.bbox.x0 ? regionA : regionB;
+  const rightRegion = leftRegion === regionA ? regionB : regionA;
+  const gapX = rightRegion.bbox.x0 - leftRegion.bbox.x1;
+  if (gapX < 4) return false;
+
+  const oy0 = Math.max(0, Math.round(Math.max(leftRegion.bbox.y0, rightRegion.bbox.y0)));
+  const oy1 = Math.min(imgH, Math.round(Math.min(leftRegion.bbox.y1, rightRegion.bbox.y1)));
+  const sh = oy1 - oy0;
+  if (sh < 6) return false;
+
+  const stripX0 = Math.max(0, Math.ceil(leftRegion.bbox.x1) + 1);
+  const stripX1 = Math.min(imgW, Math.floor(rightRegion.bbox.x0) - 1);
+  const sw = stripX1 - stripX0;
+  if (sw < 1) return false;
+
+  const data = ctx.getImageData(stripX0, oy0, sw, sh).data;
+  const rs = [];
+  const gs = [];
+  const bs = [];
+  const stepPix = Math.max(1, Math.floor((sw * sh) / 120));
+  for (let i = 0; i < sw * sh; i += stepPix) {
+    const idx = i * 4;
+    rs.push(data[idx]);
+    gs.push(data[idx + 1]);
+    bs.push(data[idx + 2]);
+  }
+  const mid = (arr) => {
+    arr.sort((a, b) => a - b);
+    return arr[Math.floor(arr.length / 2)] ?? 255;
+  };
+  const br = mid(rs);
+  const bg = mid(gs);
+  const bb = mid(bs);
+
+  const rowStep = Math.max(1, Math.floor(sh / 16));
+  for (let lx = 0; lx < sw; lx += 1) {
+    let hit = 0;
+    let total = 0;
+    for (let ly = 0; ly < sh; ly += rowStep) {
+      const idx = (ly * sw + lx) * 4;
+      total += 1;
+      if (Math.hypot(data[idx] - br, data[idx + 1] - bg, data[idx + 2] - bb) >= 32) {
+        hit += 1;
+      }
+    }
+    if (total >= 4 && hit / total >= 0.55) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasLeftBulletIcon(ctx, region, bgRgb, imgW, imgH) {
+  if (!region?.bbox) return false;
+  const b = region.bbox;
+  const bh = Math.max(1, Math.round(b.y1 - b.y0));
+  const size = Math.min(26, Math.max(10, Math.round(bh * 1.1)));
+  const x1 = Math.max(0, Math.round(b.x0 - 3));
+  const x0 = Math.max(0, Math.round(x1 - size));
+  const y0 = Math.max(0, Math.round(b.y0 - 2));
+  const y1 = Math.min(imgH, Math.round(b.y1 + 2));
+  const sw = x1 - x0;
+  const sh = y1 - y0;
+  if (sw < 6 || sh < 6) return false;
+
+  const data = ctx.getImageData(x0, y0, sw, sh).data;
+  const [br, bg, bb] = bgRgb;
+  const total = sw * sh;
+  let ink = 0;
+  for (let i = 0; i < total; i += 1) {
+    const idx = i * 4;
+    if (Math.hypot(data[idx] - br, data[idx + 1] - bg, data[idx + 2] - bb) >= 45) {
+      ink += 1;
+    }
+  }
+  return ink / total >= 0.12;
+}
+
 async function clarifyTiltedRegionsWithDeskew(paddle, img, regions) {
   if (!paddle?.rec || typeof esearchOcr?.warpDet !== 'function') return regions;
 
@@ -1059,8 +1145,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return;
       }
 
+      const bulletCache = new WeakMap();
+      const isBulletLine = (r) => {
+        if (bulletCache.has(r)) return bulletCache.get(r);
+        const bgInfo = sampleDominantBorderColor(srcCtx, r.bbox, img.naturalWidth, img.naturalHeight);
+        const res = hasLeftBulletIcon(srcCtx, r, bgInfo.rgb, img.naturalWidth, img.naturalHeight);
+        bulletCache.set(r, res);
+        return res;
+      };
+
       regions = mergeParagraphRegions(regions, img.naturalWidth, {
-        canMerge: (a, b) => !hasDividerBetweenLines(srcCtx, a, b, img.naturalWidth, img.naturalHeight)
+        canMergeSameLine: (a, b) =>
+          !hasVerticalDividerBetween(srcCtx, a, b, img.naturalWidth, img.naturalHeight),
+        canMerge: (a, b) =>
+          !hasDividerBetweenLines(srcCtx, a, b, img.naturalWidth, img.naturalHeight) &&
+          !(isBulletLine(a) && isBulletLine(b))
       });
       const cleanedDataUrl = buildInpaintedBackground(srcCanvas, regions);
 

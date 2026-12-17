@@ -692,6 +692,28 @@ describe('Offscreen Text Layout', () => {
     expect(sameLine.length).toBe(3);
     const mergedTicker = sameLine.find((r) => r.text.includes('AS REPORTED'));
     expect(mergedTicker.text).toBe('AS REPORTED // NOT TESTED // CTV // FLAI');
+
+    // Vertical divider / pill border guard keeps email and pill subject box locked at original positions
+    const lockedBoxes = mergeSameLineRegions(
+      [
+        {
+          text: 'Tasktechimp@gmail.com',
+          angle: 0,
+          bbox: { x0: 140, y0: 410, x1: 350, y1: 432 },
+          orientedBox: { cx: 245, cy: 421, w: 210, h: 22, angle: 0 }
+        },
+        {
+          text: 'aso remote writer Skillsdigital4u',
+          angle: 0,
+          bbox: { x0: 368, y0: 410, x1: 620, y1: 432 },
+          orientedBox: { cx: 494, cy: 421, w: 252, h: 22, angle: 0 }
+        }
+      ],
+      { canMergeSameLine: () => false }
+    );
+    expect(lockedBoxes.length).toBe(2);
+    expect(lockedBoxes[0].bbox).toEqual({ x0: 140, y0: 410, x1: 350, y1: 432 });
+    expect(lockedBoxes[1].bbox).toEqual({ x0: 368, y0: 410, x1: 620, y1: 432 });
   });
 });
 
