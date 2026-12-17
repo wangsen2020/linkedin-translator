@@ -1,12 +1,12 @@
 {
   "extName": {
-    "message": "LinkedIn Translator — Posts, Messages & Image Translation"
+    "message": "LinkTrans – Bilingual & Image Translator for LinkedIn"
   },
   "extDesc": {
-    "message": "Auto-translate LinkedIn posts, messages & feed images in place. Type in your language and send fluent English, Japanese or Korean."
+    "message": "Translate posts, messages & feed images in place for LinkedIn. Type in your language and send fluent English, Japanese or Korean."
   },
   "popupTitle": {
-    "message": "LinkedIn Translator"
+    "message": "LinkTrans"
   },
   "popupEnabled": {
     "message": "On"

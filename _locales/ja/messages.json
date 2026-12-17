@@ -1,12 +1,12 @@
 {
   "extName": {
-    "message": "LinkedIn 翻訳 — 投稿・メッセージ・画像をその場で双方向翻訳"
+    "message": "LinkTrans – 投稿・メッセージ・画像翻訳ツール for LinkedIn"
   },
   "extDesc": {
     "message": "LinkedIn の投稿・メッセージ・画像内テキストを自動翻訳。母国語で入力しながら英語や日本語へリアルタイム翻訳して送信できます。"
   },
   "popupTitle": {
-    "message": "LinkedIn 翻訳"
+    "message": "LinkTrans"
   },
   "popupEnabled": {
     "message": "有効"

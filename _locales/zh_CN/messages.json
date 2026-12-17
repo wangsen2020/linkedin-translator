@@ -1,12 +1,12 @@
 {
   "extName": {
-    "message": "领英翻译器 — LinkedIn 动态、私信与图片双语翻译"
+    "message": "LinkTrans – 帖子、私信与图片双语翻译器 for LinkedIn (领英)"
   },
   "extDesc": {
-    "message": "自动识别并双语翻译领英动态、私信与帖子图片；发帖和回复私信支持边写边译，支持 Chrome 本地、Ollama 与 Google 引擎。"
+    "message": "在页面内自动双语翻译领英动态、私信与帖子图片；发帖和回复支持母语边写边译，内置 Chrome 本地、Ollama 与 Google 引擎。"
   },
   "popupTitle": {
-    "message": "领英翻译助手"
+    "message": "LinkTrans"
   },
   "popupEnabled": {
     "message": "启用"
