@@ -30,18 +30,13 @@ body {
   align-items: center;
 }
 
-.lt-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.lt-logo-img {
+  display: block;
   width: 22px;
   height: 22px;
   margin-right: 10px;
   border-radius: 5px;
-  background: #0a66c2;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 700;
+  flex-shrink: 0;
 }
 
 .lt-title {

@@ -28,9 +28,11 @@ import {
   isLikelyCodeLine,
   postProcessOcrText,
   formatTranslatedChinese,
-  mergeParagraphRegions
+  mergeParagraphRegions,
+  computeOrientedBoxFromPolygon,
+  isLikelyLogoOrBrandText
 } from '../src/offscreen/text-layout.js';
-import { inpaintPatch } from '../src/offscreen/inpaint.js';
+import { inpaintPatch, inpaintOrientedPatch } from '../src/offscreen/inpaint.js';
 
 describe('Cache & Local AI', () => {
   beforeEach(() => {
@@ -346,7 +348,7 @@ describe('Offscreen Text Layout', () => {
     expect(res[0].text).toBe('Blazor Data Grid');
     expect(res[0].confidence).toBeCloseTo(96, 1);
     expect(res[0].bbox).toEqual({ x0: 40, y0: 50, x1: 340, y1: 120 });
-    expect(res[0].medianWordHeight).toBe(70);
+    expect(res[0].medianWordHeight).toBe(68);
   });
 
   it('infers center, right, left, and chart-column alignments accurately', () => {
@@ -503,6 +505,82 @@ describe('Offscreen Text Layout', () => {
         expect(axisData[idx + 2]).toBeGreaterThanOrEqual(250);
       }
     }
+  });
+
+  it('detects subtle head-to-tail tilt angles, guards divider lines, skips corner logos, and runs oriented inpaint', () => {
+    // Subtle -2.3 degree tilted card row (200px wide, right end 8px higher than left start)
+    const subtleBox = [
+      [100, 100],
+      [300, 92],
+      [300, 108],
+      [100, 116]
+    ];
+    const ob = computeOrientedBoxFromPolygon(subtleBox);
+    expect(ob.angle).toBeCloseTo(Math.atan2(-8, 200), 4);
+    expect((Math.abs(ob.angle) * 180) / Math.PI).toBeCloseTo(2.29, 1);
+    expect(ob.h).toBeCloseTo(16, 1);
+    expect(ob.w).toBeCloseTo(Math.hypot(200, -8), 1);
+
+    // Logo / brand detection vs normal corner headings/footers
+    expect(isLikelyLogoOrBrandText('DigiAlps', { x0: 660, y0: 20, x1: 770, y1: 55 }, 800, 450)).toBe(true);
+    expect(isLikelyLogoOrBrandText('pwc', { x0: 30, y0: 25, x1: 95, y1: 58 }, 800, 800, { hasAdjacentGraphic: true })).toBe(true);
+    expect(isLikelyLogoOrBrandText('anzdigital.com', { x0: 620, y0: 410, x1: 770, y1: 430 }, 800, 450)).toBe(true);
+    expect(isLikelyLogoOrBrandText('MONEY // PRICES // 17 DEC 2026', { x0: 25, y0: 15, x1: 310, y1: 35 }, 800, 450)).toBe(false);
+    expect(isLikelyLogoOrBrandText('Monty Media', { x0: 620, y0: 740, x1: 770, y1: 770 }, 800, 800)).toBe(false);
+
+    // Divider guard prevents merging rows separated by a border while allowing same-cell lines
+    const r1 = {
+      text: '13 PLANS GO UP',
+      confidence: 94,
+      angle: ob.angle,
+      orientedBox: { cx: 200, cy: 100, w: 180, h: 14, angle: ob.angle },
+      bbox: { x0: 110, y0: 90, x1: 290, y1: 110 }
+    };
+    const r2 = {
+      text: 'FROM 12 JAN 2027',
+      confidence: 93,
+      angle: ob.angle,
+      orientedBox: { cx: 200, cy: 118, w: 180, h: 14, angle: ob.angle },
+      bbox: { x0: 110, y0: 108, x1: 290, y1: 128 }
+    };
+    const r3 = {
+      text: '3 COMBINED PLANS GO DOWN',
+      confidence: 95,
+      angle: ob.angle,
+      orientedBox: { cx: 200, cy: 142, w: 190, h: 14, angle: ob.angle },
+      bbox: { x0: 105, y0: 132, x1: 295, y1: 152 }
+    };
+    const merged = mergeParagraphRegions([r1, r2, r3], 800, {
+      canMerge: (a, b) => !(a.text.includes('FROM 12 JAN') && b.text.includes('3 COMBINED'))
+    });
+    expect(merged.length).toBe(2);
+    expect(merged[0].text).toBe('13 PLANS GO UP FROM 12 JAN 2027');
+    expect(merged[0].lineCount).toBe(2);
+    expect(Math.abs(merged[0].angle)).toBeGreaterThan(0.03);
+    expect(merged[1].text).toBe('3 COMBINED PLANS GO DOWN');
+
+    // Oriented patch inpainting restores rotated background under tilted dark stroke
+    const pw = 36;
+    const ph = 24;
+    const rotData = new Uint8ClampedArray(pw * ph * 4);
+    for (let y = 0; y < ph; y += 1) {
+      for (let x = 0; x < pw; x += 1) {
+        const idx = (y * pw + x) * 4;
+        rotData[idx] = 240;
+        rotData[idx + 1] = 235;
+        rotData[idx + 2] = 248;
+        rotData[idx + 3] = 255;
+      }
+    }
+    const rotOb = { cx: 18, cy: 12, w: 20, h: 8, angle: -0.15 };
+    // Place dark foreground pixel at center (18, 12)
+    const centerIdx = (12 * pw + 18) * 4;
+    rotData[centerIdx] = 20;
+    rotData[centerIdx + 1] = 15;
+    rotData[centerIdx + 2] = 25;
+    inpaintOrientedPatch(rotData, pw, ph, 0, 0, rotOb, 2, [240, 235, 248]);
+    expect(rotData[centerIdx]).toBeGreaterThanOrEqual(235);
+    expect(rotData[centerIdx + 2]).toBeGreaterThanOrEqual(244);
   });
 });
 

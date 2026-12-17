@@ -354,6 +354,93 @@ export function formatTranslatedChinese(text) {
 }
 
 const PURE_NUMBER_OR_RATING_RE = /^[\s$€£¥%+\-–—.,:/()0-9kKmMbB]+$/;
+const DOMAIN_OR_HANDLE_RE =
+  /^(?:https?:\/\/)?(?:www\.)?[A-Za-z0-9-]+\.(?:com|io|ai|org|net|co|dev|app)(?:\/[^\s]*)?$|^@[A-Za-z0-9_.-]{2,}$/i;
+const DATE_PHRASE_RE =
+  /^\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{2,4})?$/i;
+
+/**
+ * Compute center, width, height, and head-to-tail tilt angle (in radians) from a 4-point polygon.
+ *
+ * @param {Array<[number, number]>} box
+ * @returns {{ cx: number, cy: number, w: number, h: number, angle: number, startY: number, endY: number }}
+ */
+export function computeOrientedBoxFromPolygon(box) {
+  const p0 = box?.[0] || [0, 0];
+  const p1 = box?.[1] || [0, 0];
+  const p2 = box?.[2] || [0, 0];
+  const p3 = box?.[3] || [0, 0];
+
+  const leftMidX = ((Number(p0[0]) || 0) + (Number(p3[0]) || 0)) / 2;
+  const leftMidY = ((Number(p0[1]) || 0) + (Number(p3[1]) || 0)) / 2;
+  const rightMidX = ((Number(p1[0]) || 0) + (Number(p2[0]) || 0)) / 2;
+  const rightMidY = ((Number(p1[1]) || 0) + (Number(p2[1]) || 0)) / 2;
+
+  const dx = rightMidX - leftMidX;
+  const dy = rightMidY - leftMidY;
+  const w = Math.max(1, Math.hypot(dx, dy));
+  const leftH = Math.hypot((Number(p3[0]) || 0) - (Number(p0[0]) || 0), (Number(p3[1]) || 0) - (Number(p0[1]) || 0));
+  const rightH = Math.hypot((Number(p2[0]) || 0) - (Number(p1[0]) || 0), (Number(p2[1]) || 0) - (Number(p1[1]) || 0));
+  const h = Math.max(1, (leftH + rightH) / 2);
+
+  const rad = Math.atan2(dy, dx);
+  const deg = Math.abs((rad * 180) / Math.PI);
+  const angle = deg >= 0.8 && deg <= 38 && Math.abs(dy) >= 1.5 ? rad : 0;
+
+  return {
+    cx: (leftMidX + rightMidX) / 2,
+    cy: (leftMidY + rightMidY) / 2,
+    w,
+    h,
+    angle,
+    startY: leftMidY,
+    endY: rightMidY
+  };
+}
+
+/**
+ * Detect brand LOGO / watermark / domain / handle tokens that should remain untranslated.
+ *
+ * @param {string} text
+ * @param {{ x0: number, y0: number, x1: number, y1: number }} bbox
+ * @param {number} imgW
+ * @param {number} imgH
+ * @param {{ hasAdjacentGraphic?: boolean }} [opts]
+ * @returns {boolean}
+ */
+export function isLikelyLogoOrBrandText(text, bbox, imgW, imgH, opts = {}) {
+  const s = String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const nonSpace = s.replace(/\s+/g, '');
+  if (!nonSpace) return false;
+
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.length <= 2 && DOMAIN_OR_HANDLE_RE.test(nonSpace)) {
+    return true;
+  }
+
+  if (!bbox) return false;
+  const safeW = Math.max(1, imgW || 1);
+  const safeH = Math.max(1, imgH || 1);
+  const cx = (bbox.x0 + bbox.x1) / 2;
+  const inTopCorner = bbox.y1 <= safeH * 0.18 && (cx <= safeW * 0.28 || cx >= safeW * 0.72);
+  const inBottomCorner = bbox.y0 >= safeH * 0.85 && (cx <= safeW * 0.28 || cx >= safeW * 0.72);
+
+  if (
+    (inTopCorner || inBottomCorner) &&
+    words.length <= 2 &&
+    nonSpace.length <= 18 &&
+    !/[?!,;:]/.test(s) &&
+    !DATE_PHRASE_RE.test(s)
+  ) {
+    if (/[a-z][A-Z]/.test(s) || /[™®]/.test(s) || opts.hasAdjacentGraphic === true) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 /**
  * Convert esearch-ocr / PaddleOCR polygon detections into normalized region objects.
@@ -361,7 +448,7 @@ const PURE_NUMBER_OR_RATING_RE = /^[\s$€£¥%+\-–—.,:/()0-9kKmMbB]+$/;
  * @param {{ src?: Array } | Array} ocrResult
  * @param {number} imgW
  * @param {number} imgH
- * @returns {Array<{ text: string, confidence: number, medianWordHeight: number, angle: number, bbox: { x0: number, y0: number, x1: number, y1: number }, eraseRects: Array }>}
+ * @returns {Array<{ text: string, confidence: number, medianWordHeight: number, angle: number, orientedBox: object, bbox: { x0: number, y0: number, x1: number, y1: number }, eraseRects: Array }>}
  */
 export function normalizePaddleOcrRegions(ocrResult, imgW, imgH) {
   const rawItems = Array.isArray(ocrResult)
@@ -401,21 +488,18 @@ export function normalizePaddleOcrRegions(ocrResult, imgW, imgH) {
     if (bboxW < 6 || bboxH < 6) return;
     if (bboxH > safeH * 0.22 || bboxW * bboxH > imgArea * 0.25) return;
 
-    const rad = Math.atan2(
-      (Number(item.box[1]?.[1]) || 0) - (Number(item.box[0]?.[1]) || 0),
-      (Number(item.box[1]?.[0]) || 0) - (Number(item.box[0]?.[0]) || 0)
-    );
-    const deg = Math.abs((rad * 180) / Math.PI);
-    const angle = deg >= 3 && deg <= 35 ? rad : 0;
-
     const bbox = { x0, y0, x1, y1 };
+    if (isLikelyLogoOrBrandText(text, bbox, safeW, safeH)) return;
+
+    const orientedBox = computeOrientedBoxFromPolygon(item.box);
     regions.push({
       text,
       confidence,
-      medianWordHeight: bboxH,
-      angle,
+      medianWordHeight: orientedBox.h,
+      angle: orientedBox.angle,
+      orientedBox,
       bbox,
-      eraseRects: [{ ...bbox }]
+      eraseRects: [{ ...bbox, orientedBox }]
     });
   });
 
@@ -424,13 +508,14 @@ export function normalizePaddleOcrRegions(ocrResult, imgW, imgH) {
 
 /**
  * Infer visual text alignment ('left' | 'center' | 'right') and paragraph groupId
- * for each detected region based on stacked-line geometry and horizontal positioning.
+ * for each detected region based on stacked-line geometry, tilt consistency, and divider guard.
  *
- * @param {Array<{ bbox: { x0: number, y0: number, x1: number, y1: number }, medianWordHeight?: number, inkHeight?: number }>} regions
+ * @param {Array<{ bbox: { x0: number, y0: number, x1: number, y1: number }, medianWordHeight?: number, inkHeight?: number, angle?: number, orientedBox?: object }>} regions
  * @param {number} imgW
+ * @param {{ canMerge?: (a: object, b: object) => boolean }} [opts]
  * @returns {Array}
  */
-export function inferRegionAlignments(regions, imgW) {
+export function inferRegionAlignments(regions, imgW, opts = {}) {
   const list = regions || [];
   const safeW = Math.max(1, imgW || 1);
   if (list.length === 0) return list;
@@ -443,6 +528,7 @@ export function inferRegionAlignments(regions, imgW) {
 
   const visited = new Set();
   const groups = [];
+  const canMerge = typeof opts.canMerge === 'function' ? opts.canMerge : null;
 
   for (let i = 0; i < indices.length; i += 1) {
     const startIdx = indices[i];
@@ -456,18 +542,33 @@ export function inferRegionAlignments(regions, imgW) {
       if (visited.has(nextIdx)) continue;
       const next = list[nextIdx];
 
-      const prevH = Math.max(1, cur.bbox.y1 - cur.bbox.y0);
-      const nextH = Math.max(1, next.bbox.y1 - next.bbox.y0);
-      const gap = next.bbox.y0 - cur.bbox.y1;
+      const prevAngle = cur.angle || 0;
+      const nextAngle = next.angle || 0;
+      if (Math.abs(prevAngle - nextAngle) > 0.055) continue;
+
+      const prevH = cur.orientedBox?.h || Math.max(1, cur.bbox.y1 - cur.bbox.y0);
+      const nextH = next.orientedBox?.h || Math.max(1, next.bbox.y1 - next.bbox.y0);
+      let gap;
+      if (cur.orientedBox && next.orientedBox && (Math.abs(prevAngle) >= 0.014 || Math.abs(nextAngle) >= 0.014)) {
+        const avgA = (prevAngle + nextAngle) / 2;
+        const perpDist =
+          -(next.orientedBox.cx - cur.orientedBox.cx) * Math.sin(avgA) +
+          (next.orientedBox.cy - cur.orientedBox.cy) * Math.cos(avgA);
+        gap = perpDist - (prevH + nextH) / 2;
+      } else {
+        gap = next.bbox.y0 - cur.bbox.y1;
+      }
+
       const overlap = Math.min(cur.bbox.x1, next.bbox.x1) - Math.max(cur.bbox.x0, next.bbox.x0);
       const heightRatio = nextH / prevH;
 
       if (
-        gap >= 0 &&
-        gap <= Math.max(prevH, nextH) * 1.35 &&
+        gap >= -Math.min(prevH, nextH) * 0.25 &&
+        gap <= Math.max(prevH, nextH) * 0.95 &&
         overlap > 0 &&
         heightRatio >= 0.65 &&
-        heightRatio <= 1.55
+        heightRatio <= 1.55 &&
+        (!canMerge || canMerge(cur, next))
       ) {
         visited.add(nextIdx);
         group.push(nextIdx);
@@ -521,18 +622,70 @@ export function inferRegionAlignments(regions, imgW) {
   return list;
 }
 
+function mergeOrientedBoxes(sorted, angle) {
+  const cosA = Math.cos(angle);
+  const sinA = Math.sin(angle);
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+
+  sorted.forEach((r) => {
+    const ob = r.orientedBox;
+    const corners = ob
+      ? (() => {
+          const hw = ob.w / 2;
+          const hh = ob.h / 2;
+          const rc = Math.cos(ob.angle || 0);
+          const rs = Math.sin(ob.angle || 0);
+          return [
+            [-hw, -hh],
+            [hw, -hh],
+            [hw, hh],
+            [-hw, hh]
+          ].map(([lx, ly]) => [ob.cx + lx * rc - ly * rs, ob.cy + lx * rs + ly * rc]);
+        })()
+      : [
+          [r.bbox.x0, r.bbox.y0],
+          [r.bbox.x1, r.bbox.y0],
+          [r.bbox.x1, r.bbox.y1],
+          [r.bbox.x0, r.bbox.y1]
+        ];
+
+    corners.forEach(([x, y]) => {
+      const u = x * cosA + y * sinA;
+      const v = -x * sinA + y * cosA;
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    });
+  });
+
+  const midU = (minU + maxU) / 2;
+  const midV = (minV + maxV) / 2;
+  return {
+    cx: midU * cosA - midV * sinA,
+    cy: midU * sinA + midV * cosA,
+    w: Math.max(1, maxU - minU),
+    h: Math.max(1, maxV - minV),
+    angle
+  };
+}
+
 /**
  * Merge stacked multi-line regions sharing a groupId into cohesive paragraph regions
  * for whole-sentence translation while preserving individual eraseRects.
  *
  * @param {Array} regions
  * @param {number} imgW
+ * @param {{ canMerge?: (a: object, b: object) => boolean }} [opts]
  * @returns {Array}
  */
-export function mergeParagraphRegions(regions, imgW) {
+export function mergeParagraphRegions(regions, imgW, opts = {}) {
   const list = (regions || []).map((r) => ({ ...r }));
   if (list.length === 0) return [];
-  inferRegionAlignments(list, imgW);
+  inferRegionAlignments(list, imgW, opts);
 
   const grouped = new Map();
   const output = [];
@@ -572,7 +725,9 @@ export function mergeParagraphRegions(regions, imgW) {
       y1: Math.max(...sorted.map((r) => r.bbox.y1))
     };
     const eraseRects = sorted.flatMap((r) =>
-      Array.isArray(r.eraseRects) && r.eraseRects.length > 0 ? r.eraseRects : [{ ...r.bbox }]
+      Array.isArray(r.eraseRects) && r.eraseRects.length > 0
+        ? r.eraseRects
+        : [{ ...r.bbox, orientedBox: r.orientedBox }]
     );
     const medWordH = medianNumber(
       sorted.map((r) => r.medianWordHeight || Math.max(1, r.bbox.y1 - r.bbox.y0))
@@ -582,16 +737,19 @@ export function mergeParagraphRegions(regions, imgW) {
       sorted.length;
     const angles = sorted.map((r) => r.angle || 0);
     const avgAngle = angles.reduce((sum, a) => sum + a, 0) / angles.length;
+    const finalAngle = Math.abs((avgAngle * 180) / Math.PI) >= 0.8 ? avgAngle : 0;
+    const orientedBox = mergeOrientedBoxes(sorted, finalAngle);
 
     output.push({
       text: mergedText,
       confidence: avgConf,
       medianWordHeight: medWordH,
       bbox,
+      orientedBox,
       eraseRects,
       lineCount: sorted.length,
       align: sorted[0].align || 'left',
-      angle: Math.abs((avgAngle * 180) / Math.PI) >= 3 ? avgAngle : 0
+      angle: finalAngle
     });
   });
 

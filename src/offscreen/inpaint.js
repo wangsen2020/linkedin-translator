@@ -111,6 +111,45 @@ function dilateMask(mask, w, h, radius) {
   return out;
 }
 
+function applyDilatedStrokeFill(
+  patchData,
+  patchW,
+  offsetX,
+  offsetY,
+  maskW,
+  maskH,
+  mask,
+  bgEstR,
+  bgEstG,
+  bgEstB,
+  dilateRadius
+) {
+  const dilate1 = dilateMask(mask, maskW, maskH, 1);
+  const dilate2 = dilateMask(mask, maskW, maskH, dilateRadius);
+
+  for (let ly = 0; ly < maskH; ly += 1) {
+    const gy = offsetY + ly;
+    for (let lx = 0; lx < maskW; lx += 1) {
+      const mIdx = ly * maskW + lx;
+      if (!dilate2[mIdx]) continue;
+      const pIdx = (gy * patchW + (offsetX + lx)) * 4;
+      const bgr = bgEstR[mIdx];
+      const bgg = bgEstG[mIdx];
+      const bgb = bgEstB[mIdx];
+
+      if (dilate1[mIdx]) {
+        patchData[pIdx] = Math.round(bgr);
+        patchData[pIdx + 1] = Math.round(bgg);
+        patchData[pIdx + 2] = Math.round(bgb);
+      } else {
+        patchData[pIdx] = Math.round(bgr * 0.65 + patchData[pIdx] * 0.35);
+        patchData[pIdx + 1] = Math.round(bgg * 0.65 + patchData[pIdx + 1] * 0.35);
+        patchData[pIdx + 2] = Math.round(bgb * 0.65 + patchData[pIdx + 2] * 0.35);
+      }
+    }
+  }
+}
+
 /**
  * Reconstruct background under text strokes using per-column top/bottom non-text border interpolation
  * and a feathered Chebyshev stroke mask (inspired by Photoshop Clone Stamp / Spot Healing).
@@ -188,30 +227,122 @@ export function inpaintPatch(patchData, patchW, patchH, innerRect, bgModeRgb, op
     }
   }
 
-  const dilate1 = dilateMask(mask, w, h, 1);
-  const dilate2 = dilateMask(mask, w, h, dilateRadius);
+  applyDilatedStrokeFill(patchData, patchW, x0, y0, w, h, mask, bgEstR, bgEstG, bgEstB, dilateRadius);
+  return patchData;
+}
 
-  for (let ly = 0; ly < h; ly += 1) {
-    const gy = y0 + ly;
-    for (let lx = 0; lx < w; lx += 1) {
-      const mIdx = ly * w + lx;
-      if (!dilate2[mIdx]) continue;
-      const pIdx = (gy * patchW + (x0 + lx)) * 4;
-      const bgr = bgEstR[mIdx];
-      const bgg = bgEstG[mIdx];
-      const bgb = bgEstB[mIdx];
+/**
+ * Oriented variant of `inpaintPatch` for rotated text boxes: samples top/bottom borders
+ * strictly parallel to `orientedBox.angle` so tilted borders and dividers stay untouched.
+ *
+ * @param {Uint8ClampedArray} patchData
+ * @param {number} patchW
+ * @param {number} patchH
+ * @param {number} patchOriginX
+ * @param {number} patchOriginY
+ * @param {{ cx: number, cy: number, w: number, h: number, angle: number }} orientedBox
+ * @param {number} pad
+ * @param {[number, number, number]} bgModeRgb
+ * @param {{ strokeThreshold?: number, outlierThreshold?: number, dilateRadius?: number }} [opts]
+ * @returns {Uint8ClampedArray}
+ */
+export function inpaintOrientedPatch(
+  patchData,
+  patchW,
+  patchH,
+  patchOriginX,
+  patchOriginY,
+  orientedBox,
+  pad,
+  bgModeRgb,
+  opts = {}
+) {
+  const strokeThreshold = opts.strokeThreshold ?? 24;
+  const outlierThreshold = opts.outlierThreshold ?? 58;
+  const dilateRadius = opts.dilateRadius ?? 2;
+  const modeRgb = Array.isArray(bgModeRgb) && bgModeRgb.length >= 3 ? bgModeRgb : [255, 255, 255];
 
-      if (dilate1[mIdx]) {
-        patchData[pIdx] = Math.round(bgr);
-        patchData[pIdx + 1] = Math.round(bgg);
-        patchData[pIdx + 2] = Math.round(bgb);
-      } else {
-        patchData[pIdx] = Math.round(bgr * 0.65 + patchData[pIdx] * 0.35);
-        patchData[pIdx + 1] = Math.round(bgg * 0.65 + patchData[pIdx + 1] * 0.35);
-        patchData[pIdx + 2] = Math.round(bgb * 0.65 + patchData[pIdx + 2] * 0.35);
+  const { cx, cy, w, h, angle } = orientedBox;
+  const cosA = Math.cos(angle || 0);
+  const sinA = Math.sin(angle || 0);
+  const wHalf = w / 2 + pad;
+  const hHalf = h / 2 + pad;
+  const uLen = Math.max(1, Math.ceil(wHalf * 2));
+  const [mr, mg, mb] = modeRgb;
+
+  const sampleRotatedStrip = (u, vStart, vEnd) => {
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let count = 0;
+    for (let v = vStart; v <= vEnd; v += 1) {
+      const gx = cx + u * cosA - v * sinA;
+      const gy = cy + u * sinA + v * cosA;
+      const lx = Math.round(gx - patchOriginX);
+      const ly = Math.round(gy - patchOriginY);
+      if (lx < 0 || lx >= patchW || ly < 0 || ly >= patchH) continue;
+      const idx = (ly * patchW + lx) * 4;
+      const r = patchData[idx];
+      const g = patchData[idx + 1];
+      const b = patchData[idx + 2];
+      if (colorDist(r, g, b, mr, mg, mb) <= outlierThreshold) {
+        sr += r;
+        sg += g;
+        sb += b;
+        count += 1;
+      }
+    }
+    return count > 0 ? [sr / count, sg / count, sb / count] : null;
+  };
+
+  const topRaw = new Array(uLen);
+  const botRaw = new Array(uLen);
+  for (let iu = 0; iu < uLen; iu += 1) {
+    const u = -wHalf + iu;
+    let top = sampleRotatedStrip(u, -hHalf - 4, -hHalf - 1);
+    let bot = sampleRotatedStrip(u, hHalf + 1, hHalf + 4);
+    if (!top && bot) top = [...bot];
+    if (!bot && top) bot = [...top];
+    topRaw[iu] = top;
+    botRaw[iu] = bot;
+  }
+
+  const topCol = smoothColumns3(fillMissingColumns(topRaw, modeRgb));
+  const botCol = smoothColumns3(fillMissingColumns(botRaw, modeRgb));
+
+  const totalPx = patchW * patchH;
+  const bgEstR = new Float32Array(totalPx);
+  const bgEstG = new Float32Array(totalPx);
+  const bgEstB = new Float32Array(totalPx);
+  const mask = new Uint8Array(totalPx);
+
+  for (let py = 0; py < patchH; py += 1) {
+    const dy = patchOriginY + py - cy;
+    for (let px = 0; px < patchW; px += 1) {
+      const dx = patchOriginX + px - cx;
+      const u = dx * cosA + dy * sinA;
+      const v = -dx * sinA + dy * cosA;
+      if (Math.abs(u) > wHalf || Math.abs(v) > hHalf) continue;
+
+      const iu = Math.max(0, Math.min(uLen - 1, Math.round(u + wHalf)));
+      const t = hHalf > 0 ? Math.max(0, Math.min(1, (v + hHalf) / (2 * hHalf))) : 0.5;
+      const bgr = topCol[iu][0] * (1 - t) + botCol[iu][0] * t;
+      const bgg = topCol[iu][1] * (1 - t) + botCol[iu][1] * t;
+      const bgb = topCol[iu][2] * (1 - t) + botCol[iu][2] * t;
+
+      const mIdx = py * patchW + px;
+      bgEstR[mIdx] = bgr;
+      bgEstG[mIdx] = bgg;
+      bgEstB[mIdx] = bgb;
+
+      const pIdx = mIdx * 4;
+      if (colorDist(patchData[pIdx], patchData[pIdx + 1], patchData[pIdx + 2], bgr, bgg, bgb) >= strokeThreshold) {
+        mask[mIdx] = 1;
       }
     }
   }
 
+  applyDilatedStrokeFill(patchData, patchW, 0, 0, patchW, patchH, mask, bgEstR, bgEstG, bgEstB, dilateRadius);
   return patchData;
 }
+

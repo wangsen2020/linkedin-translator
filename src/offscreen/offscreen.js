@@ -9,12 +9,13 @@ import {
   formatTranslatedChinese,
   inferRegionAlignments,
   isLikelyCodeLine,
+  isLikelyLogoOrBrandText,
   mergeParagraphRegions,
   normalizePaddleOcrRegions,
   scaleBlocks,
   splitLineByGaps
 } from './text-layout.js';
-import { inpaintPatch } from './inpaint.js';
+import { inpaintOrientedPatch, inpaintPatch } from './inpaint.js';
 
 const { createWorker } = Tesseract;
 
@@ -461,11 +462,32 @@ function parseRgbString(colorStr) {
   return [17, 17, 17];
 }
 
-function eraseWithCloneInpaint(ctx, x0, y0, x1, y1, imgW, imgH, bgModeRgb) {
-  const ix0 = Math.max(0, Math.floor(x0));
-  const iy0 = Math.max(0, Math.floor(y0));
-  const ix1 = Math.min(imgW, Math.ceil(x1));
-  const iy1 = Math.min(imgH, Math.ceil(y1));
+function eraseWithCloneInpaint(ctx, rect, pad, imgW, imgH, bgModeRgb) {
+  const ob = rect.orientedBox;
+  if (ob && Math.abs(ob.angle || 0) >= 0.014) {
+    const cosA = Math.abs(Math.cos(ob.angle));
+    const sinA = Math.abs(Math.sin(ob.angle));
+    const halfW = ob.w / 2 + pad;
+    const halfH = ob.h / 2 + pad;
+    const extX = Math.ceil(halfW * cosA + halfH * sinA) + 6;
+    const extY = Math.ceil(halfW * sinA + halfH * cosA) + 6;
+    const px0 = Math.max(0, Math.floor(ob.cx - extX));
+    const py0 = Math.max(0, Math.floor(ob.cy - extY));
+    const px1 = Math.min(imgW, Math.ceil(ob.cx + extX));
+    const py1 = Math.min(imgH, Math.ceil(ob.cy + extY));
+    const pw = Math.max(1, px1 - px0);
+    const ph = Math.max(1, py1 - py0);
+
+    const imgData = ctx.getImageData(px0, py0, pw, ph);
+    inpaintOrientedPatch(imgData.data, pw, ph, px0, py0, ob, pad, bgModeRgb);
+    ctx.putImageData(imgData, px0, py0);
+    return;
+  }
+
+  const ix0 = Math.max(0, Math.floor(rect.x0 - pad));
+  const iy0 = Math.max(0, Math.floor(rect.y0 - pad));
+  const ix1 = Math.min(imgW, Math.ceil(rect.x1 + pad));
+  const iy1 = Math.min(imgH, Math.ceil(rect.y1 + pad));
   if (ix1 <= ix0 || iy1 <= iy0) return;
 
   const px0 = Math.max(0, ix0 - 4);
@@ -486,20 +508,218 @@ function eraseWithCloneInpaint(ctx, x0, y0, x1, y1, imgW, imgH, bgModeRgb) {
   ctx.putImageData(imgData, px0, py0);
 }
 
+function hasAdjacentLogoGraphic(ctx, region, bgRgb, imgW, imgH, allRegions) {
+  const b = region.bbox;
+  const cx = (b.x0 + b.x1) / 2;
+  const inCorner =
+    (b.y1 <= imgH * 0.18 || b.y0 >= imgH * 0.85) && (cx <= imgW * 0.28 || cx >= imgW * 0.72);
+  if (!inCorner) return false;
+
+  const words = String(region.text || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length > 2 || region.text.replace(/\s+/g, '').length > 18) return false;
+
+  const bh = Math.max(12, Math.round(b.y1 - b.y0));
+  const sideSize = Math.min(60, Math.max(16, Math.round(bh * 1.25)));
+  const candidates = [
+    { x0: Math.max(0, Math.round(b.x0 - sideSize - 2)), y0: Math.max(0, Math.round(b.y0 - 2)), x1: Math.max(0, Math.round(b.x0 - 2)), y1: Math.min(imgH, Math.round(b.y1 + 2)) },
+    { x0: Math.min(imgW, Math.round(b.x1 + 2)), y0: Math.max(0, Math.round(b.y0 - 2)), x1: Math.min(imgW, Math.round(b.x1 + sideSize + 2)), y1: Math.min(imgH, Math.round(b.y1 + 2)) },
+    { x0: Math.max(0, Math.round(b.x0)), y0: Math.max(0, Math.round(b.y0 - bh)), x1: Math.min(imgW, Math.round(b.x1)), y1: Math.max(0, Math.round(b.y0 - 2)) }
+  ];
+
+  const [br, bg, bb] = bgRgb;
+  return candidates.some((box) => {
+    const sw = box.x1 - box.x0;
+    const sh = box.y1 - box.y0;
+    if (sw < 10 || sh < 8) return false;
+
+    const overlapsOther = (allRegions || []).some(
+      (other) =>
+        other &&
+        other !== region &&
+        other.bbox &&
+        Math.min(box.x1, other.bbox.x1) > Math.max(box.x0, other.bbox.x0) &&
+        Math.min(box.y1, other.bbox.y1) > Math.max(box.y0, other.bbox.y0)
+    );
+    if (overlapsOther) return false;
+
+    const data = ctx.getImageData(box.x0, box.y0, sw, sh).data;
+    const total = sw * sh;
+    let chromatic = 0;
+    let strongInk = 0;
+    for (let i = 0; i < total; i += 2) {
+      const idx = i * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const bVal = data[idx + 2];
+      const dist = Math.hypot(r - br, g - bg, bVal - bb);
+      if (dist >= 42 && Math.max(r, g, bVal) - Math.min(r, g, bVal) >= 40) {
+        chromatic += 2;
+      }
+      if (dist >= 55) {
+        strongInk += 2;
+      }
+    }
+    return chromatic / total >= 0.04 || strongInk / total >= 0.14;
+  });
+}
+
+function filterLogoRegions(ctx, regions, imgW, imgH) {
+  return (regions || []).filter((region) => {
+    if (!region || !region.bbox) return false;
+    if (isLikelyLogoOrBrandText(region.text, region.bbox, imgW, imgH)) return false;
+    const bgInfo = sampleDominantBorderColor(ctx, region.bbox, imgW, imgH);
+    if (
+      hasAdjacentLogoGraphic(ctx, region, bgInfo.rgb, imgW, imgH, regions) &&
+      isLikelyLogoOrBrandText(region.text, region.bbox, imgW, imgH, { hasAdjacentGraphic: true })
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+function hasDividerBetweenLines(ctx, lineA, lineB, imgW, imgH) {
+  const ox0 = Math.max(0, Math.round(Math.max(lineA.bbox.x0, lineB.bbox.x0)));
+  const ox1 = Math.min(imgW, Math.round(Math.min(lineA.bbox.x1, lineB.bbox.x1)));
+  const spanW = ox1 - ox0;
+  if (spanW < 18) return false;
+
+  const avgA = ((lineA.angle || 0) + (lineB.angle || 0)) / 2;
+  const cosA = Math.cos(avgA);
+  const sinA = Math.sin(avgA);
+  const midCx = (ox0 + ox1) / 2;
+  const cyA = lineA.orientedBox?.cy ?? (lineA.bbox.y0 + lineA.bbox.y1) / 2;
+  const cyB = lineB.orientedBox?.cy ?? (lineB.bbox.y0 + lineB.bbox.y1) / 2;
+  const midCy = (cyA + cyB) / 2;
+
+  const hA = lineA.orientedBox?.h || Math.max(8, lineA.bbox.y1 - lineA.bbox.y0);
+  const hB = lineB.orientedBox?.h || Math.max(8, lineB.bbox.y1 - lineB.bbox.y0);
+  const vHalf = Math.max(4, Math.round(Math.max(hA, hB) * 0.65));
+
+  const stripX0 = Math.max(0, Math.floor(ox0 - 4));
+  const stripY0 = Math.max(0, Math.floor(midCy - vHalf - Math.abs(sinA) * (spanW / 2) - 4));
+  const stripX1 = Math.min(imgW, Math.ceil(ox1 + 4));
+  const stripY1 = Math.min(imgH, Math.ceil(midCy + vHalf + Math.abs(sinA) * (spanW / 2) + 4));
+  const sw = Math.max(1, stripX1 - stripX0);
+  const sh = Math.max(1, stripY1 - stripY0);
+  const data = ctx.getImageData(stripX0, stripY0, sw, sh).data;
+
+  const rs = [];
+  const gs = [];
+  const bs = [];
+  const stepPix = Math.max(1, Math.floor((sw * sh) / 160));
+  for (let i = 0; i < sw * sh; i += stepPix) {
+    const idx = i * 4;
+    rs.push(data[idx]);
+    gs.push(data[idx + 1]);
+    bs.push(data[idx + 2]);
+  }
+  const mid = (arr) => {
+    arr.sort((a, b) => a - b);
+    return arr[Math.floor(arr.length / 2)] ?? 255;
+  };
+  const br = mid(rs);
+  const bg = mid(gs);
+  const bb = mid(bs);
+
+  const uStep = Math.max(2, Math.floor(spanW / 40));
+  for (let dv = -vHalf; dv <= vHalf; dv += 1) {
+    let hit = 0;
+    let total = 0;
+    for (let u = -spanW / 2; u <= spanW / 2; u += uStep) {
+      const gx = Math.round(midCx + u * cosA - dv * sinA);
+      const gy = Math.round(midCy + u * sinA + dv * cosA);
+      const lx = gx - stripX0;
+      const ly = gy - stripY0;
+      if (lx < 0 || lx >= sw || ly < 0 || ly >= sh) continue;
+      const idx = (ly * sw + lx) * 4;
+      total += 1;
+      if (Math.hypot(data[idx] - br, data[idx + 1] - bg, data[idx + 2] - bb) >= 32) {
+        hit += 1;
+      }
+    }
+    if (total >= 8 && hit / total >= 0.55) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function clarifyTiltedRegionsWithDeskew(paddle, img, regions) {
+  if (!paddle?.rec || typeof esearchOcr?.warpDet !== 'function') return regions;
+
+  const targets = (regions || [])
+    .filter((r) => r && r.orientedBox && (Math.abs(r.angle || 0) >= 0.014 || r.confidence < 88))
+    .slice(0, 20);
+  if (targets.length === 0) return regions;
+
+  const cropCanvas = document.createElement('canvas');
+  const cctx = cropCanvas.getContext('2d', { willReadFrequently: true });
+
+  for (const region of targets) {
+    const ob = region.orientedBox;
+    if (ob.w < 12 || ob.h < 6) continue;
+
+    const scale = Math.max(2, Math.min(3.5, 52 / ob.h));
+    const padU = 10;
+    const padV = 8;
+    const cw = Math.max(24, Math.min(1800, Math.round((ob.w + padU * 2) * scale)));
+    const ch = Math.max(24, Math.min(280, Math.round((ob.h + padV * 2) * scale)));
+
+    cropCanvas.width = cw;
+    cropCanvas.height = ch;
+    cctx.save();
+    cctx.clearRect(0, 0, cw, ch);
+    cctx.imageSmoothingEnabled = true;
+    cctx.imageSmoothingQuality = 'high';
+    cctx.translate(cw / 2, ch / 2);
+    cctx.scale(scale, scale);
+    cctx.rotate(-(ob.angle || 0));
+    cctx.drawImage(img, -ob.cx, -ob.cy);
+    cctx.restore();
+
+    try {
+      const imgData = cctx.getImageData(0, 0, cw, ch);
+      const recOut = await paddle.rec(esearchOcr.warpDet(imgData));
+      const cand = recOut?.[0];
+      const candText = String(cand?.text || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const nonSpace = candText.replace(/\s+/g, '');
+      if (nonSpace.length < 2 || isLikelyCodeLine(candText)) continue;
+
+      const rawMean = typeof cand?.mean === 'number' ? cand.mean : 0;
+      const candConf = rawMean <= 1 ? rawMean * 100 : rawMean;
+      if (
+        candConf > region.confidence + 1 ||
+        (Math.abs(ob.angle || 0) >= 0.014 && candConf >= 75 && candText.length >= region.text.length)
+      ) {
+        region.text = candText;
+        region.confidence = Math.max(region.confidence, candConf);
+      }
+    } catch {
+      // Ignore single-crop rec error and retain primary detection
+    }
+  }
+
+  return regions;
+}
+
 /**
  * Sample text color and glyph ink metrics before erasing, then erase each word bbox
  * with per-column non-text background interpolation and feathered stroke-mask inpainting.
  */
-function buildInpaintedBackground(img, regions) {
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
+function buildInpaintedBackground(srcCanvas, regions) {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(img, 0, 0);
-
-  inferRegionAlignments(regions, w);
+  ctx.drawImage(srcCanvas, 0, 0);
 
   // Sample colors, alignment safe bounds, and glyph metrics first before mutating canvas pixels
   const prepared = regions.map((region) => {
@@ -516,34 +736,34 @@ function buildInpaintedBackground(img, regions) {
 
     const pad = Math.min(5, Math.max(2, Math.round((region.medianWordHeight || 14) * 0.14)));
     const eraseOps = region.eraseRects.map((rect) => {
-      const x0 = Math.max(0, rect.x0 - pad);
-      const y0 = Math.max(0, rect.y0 - pad);
-      const x1 = Math.min(w, rect.x1 + pad);
-      const y1 = Math.min(h, rect.y1 + pad);
       const rectBg = sampleDominantBorderColor(ctx, rect, w, h);
-      return { x0, y0, x1, y1, rectBg };
+      return { rect, pad, rectBg };
     });
     return eraseOps;
   });
 
   prepared.forEach((eraseOps) => {
-    eraseOps.forEach(({ x0, y0, x1, y1, rectBg }) => {
-      eraseWithCloneInpaint(ctx, x0, y0, x1, y1, w, h, rectBg.rgb);
+    eraseOps.forEach(({ rect, pad, rectBg }) => {
+      eraseWithCloneInpaint(ctx, rect, pad, w, h, rectBg.rgb);
     });
   });
 
-  return canvas.toDataURL('image/jpeg', 0.92);
+  return canvas.toDataURL('image/jpeg', 0.95);
 }
 
 async function composeTranslatedImage(cleanedDataUrl, regions) {
   const img = await loadImage(cleanedDataUrl);
   const w = img.naturalWidth;
   const h = img.naturalHeight;
+  const renderScale = Math.max(w, h) < 1100 ? 2 : 1;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.round(w * renderScale);
+  canvas.height = Math.round(h * renderScale);
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.scale(renderScale, renderScale);
+  ctx.drawImage(img, 0, 0, w, h);
 
   const fontFamily = '"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif';
   const regionList = regions || [];
@@ -553,10 +773,13 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
     if (!region || !region.bbox) return 14;
     const drawY = Math.max(2, Math.min(h - 14, Math.round(region.bbox.y0)));
     const bboxH = Math.max(12, Math.min(Math.round(region.bbox.y1) - drawY, h - drawY - 4));
+    const singleLineH = region.orientedBox?.h
+      ? Math.max(10, region.orientedBox.h / Math.max(1, region.lineCount || 1))
+      : bboxH;
     return computeMatchedFontSize({
       inkHeight: region.inkHeight,
       medianWordHeight: region.medianWordHeight,
-      bboxH
+      bboxH: singleLineH
     });
   });
 
@@ -605,6 +828,74 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
     const safeX1 = typeof region.safeX1 === 'number' ? Math.min(w - 4, region.safeX1) : origX1;
     const neededW = measure(displayText, targetFont);
 
+    const ob = region.orientedBox;
+    const isTilted = ob && Math.abs(ob.angle || 0) >= 0.014;
+
+    const [tr, tg, tb] = parseRgbString(region.textColor);
+    const [br, bg, bb] = Array.isArray(region.bgColor) ? region.bgColor : [255, 255, 255];
+    const fgLum = 0.299 * tr + 0.587 * tg + 0.114 * tb;
+    const contrast = Math.hypot(tr - br, tg - bg, tb - bb);
+    const needsStroke = Boolean(region.isTexturedBg) || contrast < 95;
+
+    ctx.fillStyle = region.textColor || '#111111';
+    ctx.textAlign = align;
+
+    if (isTilted) {
+      const baseW = Math.max(12, ob.w);
+      const baseH = Math.max(12, ob.h);
+      const extraLeft = Math.max(0, origX0 - safeX0);
+      const extraRight = Math.max(0, safeX1 - origX1);
+      let drawW = baseW;
+      if (lineCount === 1 && neededW > baseW * 1.02) {
+        if (align === 'right') drawW = Math.min(baseW + extraLeft, Math.ceil(neededW) + 4);
+        else if (align === 'center') drawW = Math.min(baseW + Math.min(extraLeft, extraRight) * 2, Math.ceil(neededW) + 4);
+        else drawW = Math.min(baseW + extraRight, Math.ceil(neededW) + 4);
+      } else if (lineCount >= 2) {
+        const perLineNeed = Math.ceil(neededW / lineCount) + 8;
+        if (perLineNeed > baseW) {
+          if (align === 'right') drawW = Math.min(baseW + extraLeft, perLineNeed);
+          else if (align === 'center') drawW = Math.min(baseW + Math.min(extraLeft, extraRight) * 2, perLineNeed);
+          else drawW = Math.min(baseW + extraRight, perLineNeed);
+        }
+      }
+
+      const maxBoxH = Math.max(baseH, Math.round(targetFont * 1.25 * lineCount));
+      const { fontSize, lines } = fitTextInBox(measure, displayText, drawW, maxBoxH, {
+        preferredFont: targetFont,
+        maxFont: Math.round(targetFont * 1.05)
+      });
+
+      ctx.font = `${weight} ${fontSize}px ${fontFamily}`;
+      ctx.textBaseline = 'middle';
+
+      const lineHeight = fontSize * 1.2;
+      const totalH = lines.length * lineHeight;
+      const clipH = Math.max(baseH, totalH) + 6;
+      const localX0 =
+        align === 'right' ? baseW / 2 - drawW : align === 'center' ? -drawW / 2 : -baseW / 2;
+      const anchorLocalX =
+        align === 'right' ? baseW / 2 : align === 'center' ? 0 : -baseW / 2;
+
+      ctx.save();
+      ctx.translate(ob.cx, ob.cy);
+      ctx.rotate(ob.angle);
+      ctx.beginPath();
+      ctx.rect(localX0 - 2, -clipH / 2, drawW + 4, clipH);
+      ctx.clip();
+      if (needsStroke) {
+        ctx.strokeStyle = fgLum > 140 ? 'rgba(0,0,0,0.78)' : 'rgba(255,255,255,0.88)';
+        ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.1));
+        ctx.lineJoin = 'round';
+      }
+      lines.forEach((lineText, lineIdx) => {
+        const yOff = (lineIdx - (lines.length - 1) / 2) * lineHeight;
+        if (needsStroke) ctx.strokeText(lineText, anchorLocalX, yOff);
+        ctx.fillText(lineText, anchorLocalX, yOff);
+      });
+      ctx.restore();
+      return;
+    }
+
     let drawX0 = origX0;
     let drawX1 = origX1;
     if (lineCount === 1 && neededW > origW * 1.02) {
@@ -642,9 +933,7 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
     });
 
     ctx.font = `${weight} ${fontSize}px ${fontFamily}`;
-    ctx.fillStyle = region.textColor || '#111111';
     ctx.textBaseline = 'top';
-    ctx.textAlign = align;
 
     const lineHeight = fontSize * 1.2;
     const totalH = lines.length * lineHeight;
@@ -652,46 +941,24 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
     const clipH = Math.min(h - drawY + 2, Math.max(bboxH, totalH) + 4);
     const anchorX = align === 'center' ? (drawX0 + drawX1) / 2 : align === 'right' ? drawX1 : drawX0;
 
-    const [tr, tg, tb] = parseRgbString(region.textColor);
-    const [br, bg, bb] = Array.isArray(region.bgColor) ? region.bgColor : [255, 255, 255];
-    const fgLum = 0.299 * tr + 0.587 * tg + 0.114 * tb;
-    const contrast = Math.hypot(tr - br, tg - bg, tb - bb);
-    const needsStroke = Boolean(region.isTexturedBg) || contrast < 95;
-
     ctx.save();
-    if (region.angle && Math.abs(region.angle) > 0.05) {
-      const centerY = drawY + bboxH / 2;
-      ctx.translate(anchorX, centerY);
-      ctx.rotate(region.angle);
-      if (needsStroke) {
-        ctx.strokeStyle = fgLum > 140 ? 'rgba(0,0,0,0.78)' : 'rgba(255,255,255,0.88)';
-        ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.1));
-        ctx.lineJoin = 'round';
-      }
-      lines.forEach((lineText, lineIdx) => {
-        const yOff = startY - centerY + lineIdx * lineHeight;
-        if (needsStroke) ctx.strokeText(lineText, 0, yOff);
-        ctx.fillText(lineText, 0, yOff);
-      });
-    } else {
-      ctx.beginPath();
-      ctx.rect(drawX0 - 2, drawY - 2, allowedW + 4, clipH);
-      ctx.clip();
-      if (needsStroke) {
-        ctx.strokeStyle = fgLum > 140 ? 'rgba(0,0,0,0.78)' : 'rgba(255,255,255,0.88)';
-        ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.1));
-        ctx.lineJoin = 'round';
-      }
-      lines.forEach((lineText, lineIdx) => {
-        const ly = startY + lineIdx * lineHeight;
-        if (needsStroke) ctx.strokeText(lineText, anchorX, ly);
-        ctx.fillText(lineText, anchorX, ly);
-      });
+    ctx.beginPath();
+    ctx.rect(drawX0 - 2, drawY - 2, allowedW + 4, clipH);
+    ctx.clip();
+    if (needsStroke) {
+      ctx.strokeStyle = fgLum > 140 ? 'rgba(0,0,0,0.78)' : 'rgba(255,255,255,0.88)';
+      ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.1));
+      ctx.lineJoin = 'round';
     }
+    lines.forEach((lineText, lineIdx) => {
+      const ly = startY + lineIdx * lineHeight;
+      if (needsStroke) ctx.strokeText(lineText, anchorX, ly);
+      ctx.fillText(lineText, anchorX, ly);
+    });
     ctx.restore();
   });
 
-  return canvas.toDataURL('image/jpeg', 0.92);
+  return canvas.toDataURL('image/jpeg', 0.95);
 }
 
 async function recognizeWithUpscale(worker, img, dataUrl) {
@@ -733,17 +1000,23 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
 
       const img = await loadImage(dataUrl);
+      const srcCanvas = document.createElement('canvas');
+      srcCanvas.width = img.naturalWidth;
+      srcCanvas.height = img.naturalHeight;
+      const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+      srcCtx.drawImage(img, 0, 0);
+
       let regions = [];
       let ocrEngine = 'paddleocr-v4';
+      let paddleInstance = null;
 
       try {
-        const paddle = await getPaddleOcr();
-        const paddleCanvas = document.createElement('canvas');
-        paddleCanvas.width = img.naturalWidth;
-        paddleCanvas.height = img.naturalHeight;
-        paddleCanvas.getContext('2d').drawImage(img, 0, 0);
-        const paddleRes = await paddle.ocr(paddleCanvas);
+        paddleInstance = await getPaddleOcr();
+        const paddleRes = await paddleInstance.ocr(srcCanvas);
         regions = normalizePaddleOcrRegions(paddleRes, img.naturalWidth, img.naturalHeight);
+        if (regions.length > 0) {
+          regions = await clarifyTiltedRegionsWithDeskew(paddleInstance, img, regions);
+        }
       } catch (paddleErr) {
         console.warn('[LT] PP-OCRv4 failed, falling back to Tesseract:', paddleErr);
         regions = [];
@@ -756,13 +1029,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         regions = extractCleanLineRegions(blocks, img.naturalWidth, img.naturalHeight);
       }
 
+      regions = filterLogoRegions(srcCtx, regions, img.naturalWidth, img.naturalHeight);
+
       if (regions.length === 0) {
         sendResponse({ ok: false, error: '未在图片中识别到清晰可翻译文字' });
         return;
       }
 
-      regions = mergeParagraphRegions(regions, img.naturalWidth);
-      const cleanedDataUrl = buildInpaintedBackground(img, regions);
+      regions = mergeParagraphRegions(regions, img.naturalWidth, {
+        canMerge: (a, b) => !hasDividerBetweenLines(srcCtx, a, b, img.naturalWidth, img.naturalHeight)
+      });
+      const cleanedDataUrl = buildInpaintedBackground(srcCanvas, regions);
 
       sendResponse({
         ok: true,
