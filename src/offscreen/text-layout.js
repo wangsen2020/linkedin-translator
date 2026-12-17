@@ -847,9 +847,10 @@ export function mergeSameLineRegions(regions, opts = {}) {
           gapX = cand.bbox.x0 - cur.bbox.x1;
         }
 
+        const minGapX = -Math.min(Math.max(hA, hB) * 0.65, Math.min(wA, wB) * 0.35);
         if (
           perpDiff <= Math.min(hA, hB) * 0.45 &&
-          gapX >= -4 &&
+          gapX >= minGapX &&
           gapX <= Math.max(hA, hB) * 1.35 &&
           gapX < bestGapX &&
           (!canMergeSameLine || canMergeSameLine(cur, cand))

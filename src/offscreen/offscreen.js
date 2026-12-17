@@ -560,6 +560,7 @@ function hasAdjacentLogoGraphic(ctx, region, bgRgb, imgW, imgH, allRegions) {
   const inCorner =
     (b.y1 <= imgH * 0.18 || b.y0 >= imgH * 0.85) && (cx <= imgW * 0.28 || cx >= imgW * 0.72);
   if (!inCorner) return false;
+  if (b.x1 - b.x0 > imgW * 0.26) return false;
 
   const words = String(region.text || '')
     .trim()

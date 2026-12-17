@@ -811,6 +811,33 @@ describe('Offscreen Text Layout', () => {
     expect(merged[0].text).toBe('Finance');
     expect(merged[1].text).toBe('10+ Authoritative Financial Data Sources');
   });
+
+  it('merges slightly overlapping horizontal same-line OCR fragments while keeping distinct columns separate', () => {
+    const merged = mergeSameLineRegions([
+      {
+        text: 'Reassess',
+        angle: 0.0271,
+        orientedBox: { cx: 127.5, cy: 346.75, w: 166.06, h: 23.52, angle: 0.0271 },
+        bbox: { x0: 44, y0: 333, x1: 211, y1: 361 }
+      },
+      {
+        text: 'Operating Conditions: Have water quality or system needs changed?',
+        angle: 0,
+        orientedBox: { cx: 646.5, cy: 349, w: 891, h: 30, angle: 0 },
+        bbox: { x0: 201, y0: 334, x1: 1092, y1: 364 }
+      },
+      {
+        text: 'Separate Col',
+        angle: 0,
+        orientedBox: { cx: 1180, cy: 349, w: 90, h: 28, angle: 0 },
+        bbox: { x0: 1135, y0: 335, x1: 1225, y1: 363 }
+      }
+    ]);
+    expect(merged.length).toBe(2);
+    expect(merged[0].text).toBe('Reassess Operating Conditions: Have water quality or system needs changed?');
+    expect(merged[0].bbox).toEqual({ x0: 44, y0: 333, x1: 1092, y1: 364 });
+    expect(merged[1].text).toBe('Separate Col');
+  });
 });
 
 describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
