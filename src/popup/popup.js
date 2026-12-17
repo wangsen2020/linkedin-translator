@@ -1,32 +1,11 @@
 import '../shared/constants.js';
+import '../shared/i18n.js';
 
-const DEFAULT_SETTINGS = {
-  enabled: true,
-  targetLang: 'zh-CN',
-  inputTargetLang: 'en',
-  engine: 'auto',
-  autoTranslateFeed: true,
-  autoTranslateChat: true,
-  ollamaBaseUrl: 'http://127.0.0.1:11434',
-  ollamaModel: 'qwen3:8b-local',
-  openaiBaseUrl: 'https://api.openai.com/v1',
-  openaiApiKey: '',
-  openaiModel: 'gpt-4o-mini'
-};
+const { DEFAULT_SETTINGS, TARGET_LANGUAGES, STORAGE_KEYS } = globalThis.LTConstants;
+const { t, localize, uiLang } = globalThis.LTI18n;
 
-const TARGET_LANGUAGES = [
-  { code: 'zh-CN', label: '简体中文' },
-  { code: 'zh-TW', label: '繁體中文' },
-  { code: 'en', label: 'English' },
-  { code: 'ja', label: '日本語' },
-  { code: 'ko', label: '한국어' },
-  { code: 'es', label: 'Español' },
-  { code: 'fr', label: 'Français' },
-  { code: 'de', label: 'Deutsch' }
-];
-
-const SETTINGS_KEY = 'lt_settings';
-const CACHE_KEY = 'lt_translation_cache';
+const SETTINGS_KEY = STORAGE_KEYS.SETTINGS;
+const CACHE_KEY = STORAGE_KEYS.CACHE;
 
 const els = {
   enabledToggle: document.getElementById('enabledToggle'),
@@ -123,23 +102,24 @@ async function persistSettings() {
   if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
     await chrome.storage.sync.set({ [SETTINGS_KEY]: next });
   }
-  els.saveStatus.textContent = '已自动保存 ✓';
+  els.saveStatus.textContent = `${t('popupSaved')} ✓`;
   setTimeout(() => {
-    els.saveStatus.textContent = '配置自动保存 · 输入框按 Alt+T 翻译';
+    els.saveStatus.textContent = t('popupStatusIdle');
   }, 1500);
 }
 
 async function refreshOllamaModels() {
   const baseUrl = els.ollamaBaseUrl.value.trim() || DEFAULT_SETTINGS.ollamaBaseUrl;
   const currentSelected = els.ollamaModel.value.trim() || DEFAULT_SETTINGS.ollamaModel;
+  const iconSvg = els.refreshOllamaBtn.querySelector('svg');
   els.refreshOllamaBtn.disabled = true;
-  els.refreshOllamaBtn.textContent = '检测中...';
-  els.ollamaStatus.textContent = '正在读取本地 Ollama 模型...';
+  if (iconSvg) iconSvg.classList.add('lt-icon-spin');
+  els.ollamaStatus.textContent = t('popupOllamaScanning');
 
   try {
     if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
       renderOllamaModelOptions([], currentSelected);
-      els.ollamaStatus.textContent = '非扩展环境，保留默认模型配置';
+      els.ollamaStatus.textContent = t('popupOllamaNonExt');
       return;
     }
     const resp = await chrome.runtime.sendMessage({
@@ -147,30 +127,33 @@ async function refreshOllamaModels() {
       payload: { baseUrl }
     });
     if (!resp?.ok) {
-      throw new Error(resp?.error || '连接失败');
+      throw new Error(resp?.error || t('popupOllamaConnectFail'));
     }
     const models = Array.isArray(resp.models) ? resp.models : [];
     if (models.length === 0) {
       renderOllamaModelOptions([], currentSelected);
-      els.ollamaStatus.textContent = '已连接 Ollama，但未检测到已安装模型';
+      els.ollamaStatus.textContent = t('popupOllamaEmpty');
       return;
     }
     const chosen = models.includes(currentSelected) ? currentSelected : models[0];
     renderOllamaModelOptions(models, chosen);
-    els.ollamaStatus.textContent = `已检测到 ${models.length} 个本地模型 ✓`;
+    els.ollamaStatus.textContent = `${t('popupOllamaFound', models.length)} ✓`;
     if (chosen !== currentSelected) {
       await persistSettings();
     }
   } catch (err) {
     renderOllamaModelOptions([], currentSelected);
-    els.ollamaStatus.textContent = `未连接本地 Ollama (${err?.message || '请确认服务已启动'})`;
+    els.ollamaStatus.textContent = t('popupOllamaError', err?.message || t('popupOllamaFallbackReason'));
   } finally {
     els.refreshOllamaBtn.disabled = false;
-    els.refreshOllamaBtn.textContent = '刷新';
+    if (iconSvg) iconSvg.classList.remove('lt-icon-spin');
   }
 }
 
 async function initPopup() {
+  document.documentElement.lang = uiLang();
+  localize(document);
+
   populateLanguages(els.targetLang);
   populateLanguages(els.inputTargetLang);
 
@@ -231,9 +214,9 @@ async function initPopup() {
     if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
       chrome.runtime.sendMessage({ type: 'CLEAR_IMAGE_CACHE' }).catch(() => {});
     }
-    els.saveStatus.textContent = '翻译缓存已清空 ✓';
+    els.saveStatus.textContent = `${t('popupCacheCleared')} ✓`;
     setTimeout(() => {
-      els.saveStatus.textContent = '配置自动保存 · 输入框按 Alt+T 翻译';
+      els.saveStatus.textContent = t('popupStatusIdle');
     }, 1500);
   });
 }

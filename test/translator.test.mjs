@@ -1197,4 +1197,83 @@ describe('LinkedIn DOM Injection & Popup CSS Rules', () => {
     expect(css).toMatch(/\.lt-control\s*\{[\s\S]*height:\s*30px/);
     expect(css).toMatch(/\.lt-btn\s*\{[\s\S]*height:\s*30px/);
   });
+
+  it('places .lt-action-row outside enclosing flex-row <a> repost cards and renders SVG icon+tip buttons', () => {
+    const dom = new JSDOM(`
+      <div id="feed-col" style="display:flex;flex-direction:column;width:550px">
+        <a id="repost-link" href="https://example.com" style="display:flex;flex-direction:row;flex-wrap:nowrap">
+          <p><span data-testid="expandable-text-box">When complex multi-angle projects lose reference geometry mid-way, teams scrape parts.</span></p>
+        </a>
+      </div>
+    `);
+    globalThis.document = dom.window.document;
+    globalThis.window = dom.window;
+
+    const linkedin = require('../src/content/linkedin.js');
+    linkedin.setSettingsForTest({ enabled: true, autoTranslateFeed: false, targetLang: 'zh-CN' });
+    linkedin.scanLinkedInDom(dom.window.document);
+
+    const linkEl = dom.window.document.getElementById('repost-link');
+    const feedCol = dom.window.document.getElementById('feed-col');
+    expect(linkEl.querySelector('.lt-action-row')).toBeNull();
+    expect(feedCol.querySelectorAll(':scope > .lt-action-row').length).toBe(1);
+
+    const btn = feedCol.querySelector('.lt-translate-btn');
+    expect(btn.querySelector('svg.lt-icon-svg')).not.toBeNull();
+    expect(btn.getAttribute('title')).toBeTruthy();
+    expect(btn.getAttribute('aria-label')).toBeTruthy();
+  });
+
+  it('maintains 4-locale (en, zh_CN, ja, ko) i18n key parity, placeholder parity, and full coverage', () => {
+    const locales = ['en', 'zh_CN', 'ja', 'ko'];
+    const catalogs = {};
+    locales.forEach((loc) => {
+      const file = path.resolve(`_locales/${loc}/messages.json`);
+      expect(fs.existsSync(file)).toBe(true);
+      catalogs[loc] = JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect([...(catalogs[loc].extDesc?.message || '')].length).toBeLessThanOrEqual(132);
+    });
+
+    const enKeys = Object.keys(catalogs.en).sort();
+    const extractPlaceholders = (entry) =>
+      Object.entries(entry?.placeholders || {})
+        .map(([k, v]) => `${k}:${v.content}`)
+        .sort();
+
+    locales.forEach((loc) => {
+      expect(Object.keys(catalogs[loc]).sort()).toEqual(enKeys);
+      enKeys.forEach((k) => {
+        expect(catalogs[loc][k].message.trim().length).toBeGreaterThan(0);
+        expect(extractPlaceholders(catalogs[loc][k])).toEqual(extractPlaceholders(catalogs.en[k]));
+      });
+    });
+
+    // Verify all t('key') calls in JS and data-i18n* attributes in HTML exist in _locales/en
+    const usedKeys = new Set();
+    const jsFiles = ['src/content/linkedin.js', 'src/popup/popup.js'];
+    jsFiles.forEach((f) => {
+      const src = fs.readFileSync(path.resolve(f), 'utf8');
+      for (const m of src.matchAll(/\bt\(\s*['"]([A-Za-z0-9_]+)['"]/g)) {
+        usedKeys.add(m[1]);
+      }
+      for (const call of src.matchAll(/\b(?:setIconButton|setComposerBtnContent)\([^;]*;/g)) {
+        for (const m of call[0].matchAll(/['"]([a-z]+[A-Z][A-Za-z0-9_]*)['"]/g)) {
+          usedKeys.add(m[1]);
+        }
+      }
+    });
+    const popupHtml = fs.readFileSync(path.resolve('src/popup/popup.html'), 'utf8');
+    for (const m of popupHtml.matchAll(/data-i18n(?:-(?:title|aria-label|placeholder))?=["']([A-Za-z0-9_]+)["']/g)) {
+      usedKeys.add(m[1]);
+    }
+
+    usedKeys.forEach((k) => {
+      expect(catalogs.en[k], `Missing i18n key in en: ${k}`).toBeDefined();
+    });
+    enKeys
+      .filter((k) => k !== 'extName' && k !== 'extDesc')
+      .forEach((k) => {
+        expect(usedKeys.has(k), `Unused i18n key in en: ${k}`).toBe(true);
+      });
+  });
 });

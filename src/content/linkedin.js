@@ -1,9 +1,107 @@
 (function (root) {
   const { DEFAULT_SETTINGS, TARGET_LANGUAGES, STORAGE_KEYS } =
     root.LTConstants || require('../shared/constants');
+  const { t, isExtensionContextValid } = root.LTI18n || require('../shared/i18n');
   const { getCachedTranslation, setCachedTranslation } = root.LTCache || require('../shared/cache');
   const { detectLanguageLocal, translateWithChromeLocal } =
     root.LTLocalAI || require('../shared/local-ai');
+
+  const ICON_TRANSLATE =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>';
+  const ICON_HIDE =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>';
+  const ICON_SPINNER =
+    '<svg class="lt-icon-svg lt-icon-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+  const ICON_RETRY =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
+  const ICON_IMAGE_TR =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg>';
+  const ICON_COMPARE =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 2v20"/></svg>';
+  const ICON_COPY =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  const ICON_CHECK =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+  const ICON_DOWNLOAD =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+  const ICON_ZOOM_OUT =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>';
+  const ICON_ZOOM_IN =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>';
+  const ICON_FULLSCREEN =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></svg>';
+  const ICON_EXIT_FULLSCREEN =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg>';
+  const ICON_BILINGUAL =
+    '<svg class="lt-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/></svg>';
+
+  function setIconButton(btn, svgMarkup, tipKey, ...subs) {
+    if (!btn) return;
+    btn.innerHTML = svgMarkup;
+    const tip = t(tipKey, ...subs);
+    btn.title = tip;
+    btn.setAttribute('aria-label', tip);
+  }
+
+  function setComposerBtnContent(btn, svgMarkup, labelText, tipKey) {
+    if (!btn) return;
+    const spanHtml = labelText ? `<span class="lt-btn-code">${labelText}</span>` : '';
+    btn.innerHTML = `${svgMarkup}${spanHtml}`;
+    const tip = t(tipKey);
+    btn.title = tip;
+    btn.setAttribute('aria-label', tip);
+  }
+
+  function isHorizontalFlex(el) {
+    if (!el || typeof el.tagName !== 'string') return false;
+    const inlineDisp = el.style?.display || '';
+    const inlineDir = el.style?.flexDirection || '';
+    if (inlineDisp === 'flex' || inlineDisp === 'inline-flex') {
+      return !inlineDir || inlineDir === 'row' || inlineDir === 'row-reverse';
+    }
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'flex' || cs.display === 'inline-flex') {
+        return cs.flexDirection === 'row' || cs.flexDirection === 'row-reverse';
+      }
+    }
+    return false;
+  }
+
+  function isContentsDisplay(el) {
+    if (!el) return false;
+    if (el.style?.display === 'contents') return true;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      return window.getComputedStyle(el).display === 'contents';
+    }
+    return false;
+  }
+
+  /**
+   * Find an insertion anchor whose parent is NOT a horizontal flex row or <a> wrapper,
+   * preventing .lt-action-row and .lt-result-box from squishing the original post text sideways.
+   */
+  function findSafeBlockAnchor(container) {
+    let anchor =
+      container.tagName === 'SPAN' && container.parentElement?.tagName === 'P'
+        ? container.parentElement
+        : container;
+
+    for (let depth = 0; depth < 4; depth += 1) {
+      const parent = anchor.parentElement;
+      if (!parent || parent.tagName === 'BODY' || parent.tagName === 'MAIN') break;
+      const badParent = parent.tagName === 'A' || isContentsDisplay(parent) || isHorizontalFlex(parent);
+      if (!badParent) break;
+
+      if (parent.tagName === 'A' || parent.children.length <= 2) {
+        anchor = parent;
+      } else {
+        return { anchor, insertInside: true };
+      }
+    }
+
+    return { anchor, insertInside: false };
+  }
 
   const TEXT_CONTAINER_SELECTORS = [
     '[data-testid="expandable-text-box"]',
@@ -186,10 +284,10 @@
   }
 
   function formatEngineLabel(usedEngine) {
-    if (usedEngine === 'chrome-local') return 'Chrome 本地';
-    if (usedEngine === 'ollama') return 'Ollama Qwen';
-    if (usedEngine === 'openai') return 'AI 翻译';
-    return 'Google';
+    if (usedEngine === 'chrome-local') return t('engineLabelChrome');
+    if (usedEngine === 'ollama') return t('engineLabelOllama');
+    if (usedEngine === 'openai') return t('engineLabelOpenAI');
+    return t('engineLabelGoogle');
   }
 
   function renderResultBox(actionRow, result) {
@@ -207,7 +305,7 @@
 
     const metaEl = document.createElement('div');
     metaEl.className = 'lt-result-meta';
-    metaEl.textContent = `${formatEngineLabel(result.usedEngine)}${result.fromCache ? ' · 已缓存' : ''}`;
+    metaEl.textContent = `${formatEngineLabel(result.usedEngine)}${result.fromCache ? ` · ${t('metaCached')}` : ''}`;
 
     box.appendChild(textEl);
     box.appendChild(metaEl);
@@ -224,7 +322,7 @@
     } else {
       box.classList.add('lt-result-error');
     }
-    box.textContent = `翻译失败：${message}`;
+    box.textContent = t('translateFailed', message);
     box.style.display = 'block';
   }
 
@@ -238,7 +336,8 @@
     ) {
       const hidden = existingBox.style.display === 'none';
       existingBox.style.display = hidden ? 'block' : 'none';
-      btn.textContent = hidden ? '收起译文' : '显示译文';
+      btn.classList.toggle('lt-is-active', hidden);
+      setIconButton(btn, hidden ? ICON_HIDE : ICON_TRANSLATE, hidden ? 'tipHideTranslation' : 'tipShowTranslation');
       return;
     }
 
@@ -247,7 +346,7 @@
 
     btn.disabled = true;
     btn.classList.add('lt-loading');
-    btn.textContent = '翻译中...';
+    setIconButton(btn, ICON_SPINNER, 'tipTranslating');
 
     try {
       const result = await translateTextPipeline(text, currentSettings.targetLang, currentSettings);
@@ -258,10 +357,12 @@
       const box = renderResultBox(actionRow, result);
       box.classList.remove('lt-result-error');
       box.dataset.targetLang = currentSettings.targetLang;
-      btn.textContent = '收起译文';
+      btn.classList.add('lt-is-active');
+      setIconButton(btn, ICON_HIDE, 'tipHideTranslation');
     } catch (err) {
-      renderErrorBox(actionRow, err.message || '请稍后重试');
-      btn.textContent = '重试翻译';
+      renderErrorBox(actionRow, err.message || t('retryLater'));
+      btn.classList.remove('lt-is-active');
+      setIconButton(btn, ICON_RETRY, 'tipRetryTranslate');
     } finally {
       btn.disabled = false;
       btn.classList.remove('lt-loading');
@@ -284,8 +385,8 @@
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'lt-translate-btn';
-    btn.textContent = '译 · Translate';
+    btn.className = 'lt-translate-btn lt-icon-only-btn';
+    setIconButton(btn, ICON_TRANSLATE, 'tipTranslatePost');
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -294,11 +395,12 @@
 
     actionRow.appendChild(btn);
     actionRow._ltContainer = container;
-    const anchor =
-      container.tagName === 'SPAN' && container.parentElement?.tagName === 'P'
-        ? container.parentElement
-        : container;
-    anchor.insertAdjacentElement('afterend', actionRow);
+    const { anchor, insertInside } = findSafeBlockAnchor(container);
+    if (insertInside) {
+      anchor.appendChild(actionRow);
+    } else {
+      anchor.insertAdjacentElement('afterend', actionRow);
+    }
 
     if (currentSettings.autoTranslateFeed && intersectionObserver) {
       intersectionObserver.observe(actionRow);
@@ -327,10 +429,10 @@
     const rawText = (editor.innerText || editor.textContent || '').trim();
     if (!rawText) return;
 
-    const prevLabel = btn.textContent;
+    const targetCode = (currentSettings.inputTargetLang || 'en').toUpperCase();
     btn.disabled = true;
     btn.classList.add('lt-loading');
-    btn.textContent = '翻译中...';
+    setComposerBtnContent(btn, ICON_SPINNER, '', 'tipTranslating');
 
     try {
       const result = await translateTextPipeline(
@@ -339,14 +441,24 @@
         currentSettings
       );
       replaceComposerContent(editor, result.translatedText);
-      btn.textContent = '已替换 ✓';
+      setComposerBtnContent(btn, ICON_CHECK, targetCode, 'composerAppliedTip');
       setTimeout(() => {
-        btn.textContent = `译→${(currentSettings.inputTargetLang || 'en').toUpperCase()}`;
+        setComposerBtnContent(
+          btn,
+          ICON_TRANSLATE,
+          (currentSettings.inputTargetLang || 'en').toUpperCase(),
+          'composerBtnTip'
+        );
       }, 1500);
     } catch (_err) {
-      btn.textContent = '翻译失败';
+      setComposerBtnContent(btn, ICON_RETRY, targetCode, 'tipRetryTranslate');
       setTimeout(() => {
-        btn.textContent = prevLabel;
+        setComposerBtnContent(
+          btn,
+          ICON_TRANSLATE,
+          (currentSettings.inputTargetLang || 'en').toUpperCase(),
+          'composerBtnTip'
+        );
       }, 1800);
     } finally {
       btn.disabled = false;
@@ -357,11 +469,11 @@
   function detectSourceLabel(text) {
     const cleaned = String(text || '').trim();
     if (!cleaned) return '';
-    if (/[\u3040-\u30ff]/.test(cleaned)) return '日语';
-    if (/[\uac00-\ud7af]/.test(cleaned)) return '韩语';
-    if (/[\u4e00-\u9fff]/.test(cleaned)) return '中文';
-    if (/[A-Za-z]/.test(cleaned)) return '英文';
-    return '其他';
+    if (/[\u3040-\u30ff]/.test(cleaned)) return t('langJa');
+    if (/[\uac00-\ud7af]/.test(cleaned)) return t('langKo');
+    if (/[\u4e00-\u9fff]/.test(cleaned)) return t('langZh');
+    if (/[A-Za-z]/.test(cleaned)) return t('langEn');
+    return t('langOther');
   }
 
   function attachComposerButton(editor) {
@@ -373,11 +485,12 @@
 
     const detectedBadge = document.createElement('span');
     detectedBadge.className = 'lt-composer-detected';
-    detectedBadge.textContent = '识别: 待输入';
+    detectedBadge.textContent = t('composerIdle');
 
     const langSelect = document.createElement('select');
     langSelect.className = 'lt-composer-lang';
-    langSelect.title = '选择输入翻译目标语言';
+    langSelect.title = t('composerLangTip');
+    langSelect.setAttribute('aria-label', t('composerLangTip'));
     (TARGET_LANGUAGES || []).forEach((lang) => {
       const opt = document.createElement('option');
       opt.value = lang.code;
@@ -389,8 +502,12 @@
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'lt-composer-btn';
-    btn.title = '快捷键 Alt+T 立即用译文替换输入框';
-    btn.textContent = `译→${(currentSettings.inputTargetLang || 'en').toUpperCase()}`;
+    setComposerBtnContent(
+      btn,
+      ICON_TRANSLATE,
+      (currentSettings.inputTargetLang || 'en').toUpperCase(),
+      'composerBtnTip'
+    );
 
     const previewBox = document.createElement('div');
     previewBox.className = 'lt-composer-preview';
@@ -403,7 +520,7 @@
     previewFooter.className = 'lt-composer-preview-footer';
 
     const previewMeta = document.createElement('span');
-    previewMeta.textContent = '实时译文预览';
+    previewMeta.textContent = t('composerLivePreview');
 
     const previewActions = document.createElement('div');
     previewActions.className = 'lt-composer-preview-actions';
@@ -411,7 +528,7 @@
     const applyBtn = document.createElement('button');
     applyBtn.type = 'button';
     applyBtn.className = 'lt-composer-apply-btn';
-    applyBtn.textContent = '填入译文';
+    setIconButton(applyBtn, ICON_CHECK, 'composerApplyTip');
     applyBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -425,7 +542,7 @@
     const bilingualBtn = document.createElement('button');
     bilingualBtn.type = 'button';
     bilingualBtn.className = 'lt-composer-apply-btn lt-composer-bilingual-btn';
-    bilingualBtn.textContent = '填入双语';
+    setIconButton(bilingualBtn, ICON_BILINGUAL, 'composerBilingualTip');
     bilingualBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -451,7 +568,7 @@
     async function runLivePreview() {
       const rawText = (editor.innerText || editor.textContent || '').trim();
       const srcLabel = detectSourceLabel(rawText);
-      detectedBadge.textContent = srcLabel ? `识别: ${srcLabel} →` : '识别: 待输入';
+      detectedBadge.textContent = srcLabel ? t('composerDetectedArrow', srcLabel) : t('composerIdle');
 
       const targetLang = currentSettings.inputTargetLang || 'en';
       if (!rawText || rawText.length < 2 || isLikelyTargetLanguage(rawText, targetLang)) {
@@ -461,7 +578,7 @@
 
       const seq = ++latestSeq;
       previewBox.style.display = 'block';
-      previewTextEl.textContent = '实时翻译中...';
+      previewTextEl.textContent = t('tipTranslating');
       previewActions.style.display = 'none';
 
       try {
@@ -472,11 +589,11 @@
           return;
         }
         previewTextEl.textContent = result.translatedText;
-        previewMeta.textContent = `实时预览 · ${formatEngineLabel(result.usedEngine)}`;
+        previewMeta.textContent = t('composerPreviewMeta', formatEngineLabel(result.usedEngine));
         previewActions.style.display = 'flex';
       } catch (err) {
         if (seq !== latestSeq) return;
-        previewTextEl.textContent = `实时翻译失败: ${err.message || '请重试'}`;
+        previewTextEl.textContent = t('translateFailed', err.message || t('retryLater'));
         previewActions.style.display = 'none';
       }
     }
@@ -489,8 +606,8 @@
 
     langSelect.addEventListener('change', () => {
       currentSettings.inputTargetLang = langSelect.value;
-      btn.textContent = `译→${langSelect.value.toUpperCase()}`;
-      if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
+      setComposerBtnContent(btn, ICON_TRANSLATE, langSelect.value.toUpperCase(), 'composerBtnTip');
+      if (isExtensionContextValid() && chrome.storage?.sync) {
         chrome.storage.sync.set({ [STORAGE_KEYS.SETTINGS]: currentSettings }).catch(() => {});
       }
       scheduleLivePreview();
@@ -545,9 +662,14 @@
       if (!overlay) {
         overlay = document.createElement('div');
         overlay.className = 'lt-chat-translation';
-        bubble.insertAdjacentElement('afterend', overlay);
+        const { anchor, insertInside } = findSafeBlockAnchor(bubble);
+        if (insertInside) {
+          anchor.appendChild(overlay);
+        } else {
+          anchor.insertAdjacentElement('afterend', overlay);
+        }
       }
-      overlay.textContent = '翻译中...';
+      overlay.textContent = t('tipTranslating');
       try {
         const result = await translateTextPipeline(text, currentSettings.targetLang, currentSettings);
         if (result.translatedText.trim() === text.trim()) {
@@ -555,9 +677,9 @@
           return;
         }
         overlay.textContent = result.translatedText;
-        overlay.title = `${formatEngineLabel(result.usedEngine)}${result.fromCache ? ' · 已缓存' : ''}`;
+        overlay.title = `${formatEngineLabel(result.usedEngine)}${result.fromCache ? ` · ${t('metaCached')}` : ''}`;
       } catch (err) {
-        overlay.textContent = `翻译失败: ${err.message || '请重试'}`;
+        overlay.textContent = t('translateFailed', err.message || t('retryLater'));
         overlay.classList.add('lt-result-error');
       } finally {
         bubble.dataset.ltChatLoading = '0';
@@ -567,7 +689,7 @@
     if (currentSettings.autoTranslateChat) {
       translateBubble();
     } else {
-      bubble.title = '点击翻译私信';
+      bubble.title = t('chatClickTip');
       bubble.style.cursor = 'pointer';
       bubble.addEventListener('click', () => translateBubble(), { once: true });
     }
@@ -682,8 +804,8 @@
     const titleSpan = document.createElement('span');
     titleSpan.className = 'lt-img-compare-title';
     const ocrTag = data.ocrEngine === 'paddleocr-v4' ? 'PP-OCRv4' : 'Tesseract';
-    const trTag = data.translationEngine === 'ollama' ? 'Ollama' : '已合成';
-    titleSpan.textContent = `译图对照（${ocrTag} · ${trTag}）`;
+    const trTag = data.translationEngine === 'ollama' ? t('imgModeOllama') : t('imgModeComposed');
+    titleSpan.textContent = t('imgCompareTitle', ocrTag, trTag);
 
     const actions = document.createElement('div');
     actions.className = 'lt-img-compare-actions';
@@ -693,48 +815,48 @@
 
     const compareToggleBtn = document.createElement('button');
     compareToggleBtn.type = 'button';
-    compareToggleBtn.className = 'lt-img-tool-btn lt-img-compare-toggle';
-    compareToggleBtn.title = '切换原图对照（按住空格键临时看原图）';
-    compareToggleBtn.textContent = '对比原图';
+    compareToggleBtn.className = 'lt-img-tool-btn lt-img-icon-btn lt-img-compare-toggle';
+    compareToggleBtn.dataset.ltShowingOriginal = '0';
+    setIconButton(compareToggleBtn, ICON_COMPARE, 'imgCompareOrigTip');
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
-    copyBtn.className = 'lt-img-tool-btn lt-img-copy-btn';
-    copyBtn.title = '复制图中译文';
-    copyBtn.textContent = '复制';
+    copyBtn.className = 'lt-img-tool-btn lt-img-icon-btn lt-img-copy-btn';
+    setIconButton(copyBtn, ICON_COPY, 'imgCopyTip');
 
     const downloadBtn = document.createElement('button');
     downloadBtn.type = 'button';
-    downloadBtn.className = 'lt-img-tool-btn lt-img-download-btn';
-    downloadBtn.title = '下载合成图片';
-    downloadBtn.textContent = '下载';
+    downloadBtn.className = 'lt-img-tool-btn lt-img-icon-btn lt-img-download-btn';
+    setIconButton(downloadBtn, ICON_DOWNLOAD, 'imgDownloadTip');
 
     const zoomOutBtn = document.createElement('button');
     zoomOutBtn.type = 'button';
-    zoomOutBtn.className = 'lt-img-tool-btn';
-    zoomOutBtn.title = '缩小';
-    zoomOutBtn.textContent = '−';
+    zoomOutBtn.className = 'lt-img-tool-btn lt-img-icon-btn';
+    setIconButton(zoomOutBtn, ICON_ZOOM_OUT, 'imgZoomOutTip');
 
     const zoomLabelBtn = document.createElement('button');
     zoomLabelBtn.type = 'button';
     zoomLabelBtn.className = 'lt-img-tool-btn lt-img-zoom-label';
-    zoomLabelBtn.title = '点击重置缩放与位置';
+    zoomLabelBtn.title = t('imgZoomResetTip');
+    zoomLabelBtn.setAttribute('aria-label', t('imgZoomResetTip'));
     zoomLabelBtn.textContent = '100%';
 
     const zoomInBtn = document.createElement('button');
     zoomInBtn.type = 'button';
-    zoomInBtn.className = 'lt-img-tool-btn';
-    zoomInBtn.title = '放大';
-    zoomInBtn.textContent = '+';
+    zoomInBtn.className = 'lt-img-tool-btn lt-img-icon-btn';
+    setIconButton(zoomInBtn, ICON_ZOOM_IN, 'imgZoomInTip');
 
     const fullBtn = document.createElement('button');
     fullBtn.type = 'button';
-    fullBtn.className = 'lt-img-tool-btn lt-img-fullscreen-btn';
-    fullBtn.textContent = '全屏';
+    fullBtn.className = 'lt-img-tool-btn lt-img-icon-btn lt-img-fullscreen-btn';
+    fullBtn.dataset.ltFullscreen = '0';
+    setIconButton(fullBtn, ICON_FULLSCREEN, 'imgFullscreenTip');
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'lt-img-popover-close';
+    closeBtn.title = t('imgCloseTip');
+    closeBtn.setAttribute('aria-label', t('imgCloseTip'));
     closeBtn.textContent = '×';
 
     actions.appendChild(compareToggleBtn);
@@ -838,7 +960,9 @@
         stage.style.height = 'calc(100vh - 48px)';
         bgImg.style.width = `${Math.round(fsW)}px`;
         bgImg.style.height = `${Math.round(fsH)}px`;
-        fullBtn.textContent = '退出全屏';
+        fullBtn.dataset.ltFullscreen = '1';
+        fullBtn.classList.add('lt-is-active');
+        setIconButton(fullBtn, ICON_EXIT_FULLSCREEN, 'imgExitFullscreenTip');
         resetView();
       } else {
         floatingComparePopover.classList.remove('lt-img-compare-fullscreen');
@@ -848,7 +972,9 @@
         stage.style.height = `${Math.round(stageH)}px`;
         bgImg.style.width = `${Math.round(stageW)}px`;
         bgImg.style.height = `${Math.round(stageH)}px`;
-        fullBtn.textContent = '全屏';
+        fullBtn.dataset.ltFullscreen = '0';
+        fullBtn.classList.remove('lt-is-active');
+        setIconButton(fullBtn, ICON_FULLSCREEN, 'imgFullscreenTip');
         resetView();
       }
     };
@@ -898,7 +1024,9 @@
     const setShowOriginal = (nextOrig) => {
       showOriginal = Boolean(nextOrig);
       bgImg.src = showOriginal ? origUrl : composedUrl;
-      compareToggleBtn.textContent = showOriginal ? '看译图' : '对比原图';
+      compareToggleBtn.dataset.ltShowingOriginal = showOriginal ? '1' : '0';
+      compareToggleBtn.classList.toggle('lt-is-active', showOriginal);
+      setIconButton(compareToggleBtn, ICON_COMPARE, showOriginal ? 'imgCompareTransTip' : 'imgCompareOrigTip');
     };
 
     const handleCopyText = async () => {
@@ -925,9 +1053,11 @@
       }
       if (copied) {
         if (copyTimer) clearTimeout(copyTimer);
-        copyBtn.textContent = '已复制';
+        copyBtn.classList.add('lt-is-active');
+        setIconButton(copyBtn, ICON_CHECK, 'imgCopiedTip');
         copyTimer = setTimeout(() => {
-          copyBtn.textContent = '复制';
+          copyBtn.classList.remove('lt-is-active');
+          setIconButton(copyBtn, ICON_COPY, 'imgCopyTip');
         }, 1500);
       }
     };
@@ -1021,7 +1151,7 @@
       return;
     }
     const top = Math.max(8, Math.min(r.top + 8, r.bottom - 32));
-    floatingImgBtn.style.left = `${Math.round(Math.max(8, r.right - 56))}px`;
+    floatingImgBtn.style.left = `${Math.round(Math.max(8, r.right - 36))}px`;
     floatingImgBtn.style.top = `${Math.round(top)}px`;
   }
 
@@ -1031,8 +1161,7 @@
       floatingImgBtn = document.createElement('button');
       floatingImgBtn.type = 'button';
       floatingImgBtn.className = 'lt-img-btn';
-      floatingImgBtn.textContent = '译图';
-      floatingImgBtn.title = '识别并翻译图片中的文字与图表';
+      setIconButton(floatingImgBtn, ICON_IMAGE_TR, 'imgBtnTip');
 
       floatingImgBtn.addEventListener('mouseenter', () => {
         if (hideImgBtnTimer) clearTimeout(hideImgBtnTimer);
@@ -1123,11 +1252,11 @@
     const posY = clientY || rect.bottom;
 
     btn.disabled = true;
-    btn.textContent = '识图中...';
+    setIconButton(btn, ICON_SPINNER, 'imgScanningTip');
 
     try {
-      if (typeof chrome === 'undefined' || !chrome.runtime?.id || !chrome.runtime?.sendMessage) {
-        throw new Error('扩展上下文已失效，请刷新当前领英页面（F5）');
+      if (!isExtensionContextValid() || !chrome.runtime?.sendMessage) {
+        throw new Error(t('errContextInvalid'));
       }
       const response = await chrome.runtime.sendMessage({
         type: 'TRANSLATE_IMAGE',
@@ -1138,19 +1267,19 @@
         }
       });
       if (!response || !response.ok) {
-        throw new Error(response?.error || '图片翻译失败');
+        throw new Error(response?.error || t('imgFailedMsg'));
       }
 
       if (response.result.usedEngine === 'local-ocr-overlay' && Array.isArray(response.result.regions)) {
         renderSideBySideImageOverlay(img, response.result);
       } else {
-        showImagePopover(posX, posY, 'Vision AI 识图翻译', response.result.translatedText, false);
+        showImagePopover(posX, posY, t('imgVisionTitle'), response.result.translatedText, false);
       }
     } catch (err) {
-      showImagePopover(posX, posY, '识图失败', err.message || '图片翻译失败', true);
+      showImagePopover(posX, posY, t('imgFailedTitle'), err.message || t('imgFailedMsg'), true);
     } finally {
       btn.disabled = false;
-      btn.textContent = '译图';
+      setIconButton(btn, ICON_IMAGE_TR, 'imgBtnTip');
     }
   }
 
@@ -1164,7 +1293,7 @@
       const ui = ensureImageFloatingUI();
       if (!ui) return;
       activeHoverImg = img;
-      ui.floatingImgBtn.textContent = '译图';
+      setIconButton(ui.floatingImgBtn, ICON_IMAGE_TR, 'imgBtnTip');
       ui.floatingImgBtn.style.display = 'inline-flex';
       positionFloatingImgBtn();
     });
@@ -1256,7 +1385,12 @@
           };
           document.querySelectorAll('.lt-composer-btn').forEach((btn) => {
             if (!btn.disabled) {
-              btn.textContent = `译→${(currentSettings.inputTargetLang || 'en').toUpperCase()}`;
+              setComposerBtnContent(
+                btn,
+                ICON_TRANSLATE,
+                (currentSettings.inputTargetLang || 'en').toUpperCase(),
+                'composerBtnTip'
+              );
             }
           });
           if (currentSettings.enabled) {

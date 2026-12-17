@@ -3,6 +3,253 @@
     "message": "LinkedIn Bilingual Translator"
   },
   "extDesc": {
-    "message": "In-place bilingual translation for LinkedIn posts, comments, jobs, profiles, and message composer."
+    "message": "In-place bilingual translation for LinkedIn posts, comments, jobs, DMs, and image overlays with live composer & local Ollama AI."
+  },
+  "popupTitle": {
+    "message": "LinkedIn Translator"
+  },
+  "popupEnabled": {
+    "message": "On"
+  },
+  "popupReadLang": {
+    "message": "Read in"
+  },
+  "popupInputLang": {
+    "message": "Write in"
+  },
+  "popupEngine": {
+    "message": "Engine"
+  },
+  "engineAuto": {
+    "message": "Auto (Chrome → Google)"
+  },
+  "engineOllama": {
+    "message": "Ollama Local (Qwen)"
+  },
+  "engineGoogle": {
+    "message": "Google Translate"
+  },
+  "engineOpenAI": {
+    "message": "OpenAI Compatible"
+  },
+  "popupAutoChat": {
+    "message": "Auto chat"
+  },
+  "popupAutoFeed": {
+    "message": "Auto feed"
+  },
+  "popupApiUrl": {
+    "message": "API URL"
+  },
+  "popupApiKey": {
+    "message": "API Key"
+  },
+  "popupModel": {
+    "message": "Model"
+  },
+  "popupOllamaUrl": {
+    "message": "Server URL"
+  },
+  "popupOllamaModel": {
+    "message": "Local Model"
+  },
+  "popupRefreshTip": {
+    "message": "Refresh local Ollama models"
+  },
+  "popupOllamaHint": {
+    "message": "Loads installed local Ollama models"
+  },
+  "popupStatusIdle": {
+    "message": "Auto-saved · Alt+T in editor"
+  },
+  "popupSaved": {
+    "message": "Saved"
+  },
+  "popupCacheCleared": {
+    "message": "Cache cleared"
+  },
+  "popupClearCacheTip": {
+    "message": "Clear translation cache"
+  },
+  "popupOllamaScanning": {
+    "message": "Scanning local Ollama models..."
+  },
+  "popupOllamaNonExt": {
+    "message": "Default model kept outside extension"
+  },
+  "popupOllamaEmpty": {
+    "message": "Connected to Ollama, no models found"
+  },
+  "popupOllamaFound": {
+    "message": "Detected $COUNT$ local models",
+    "placeholders": {
+      "count": { "content": "$1" }
+    }
+  },
+  "popupOllamaError": {
+    "message": "Ollama offline: $REASON$",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupOllamaFallbackReason": {
+    "message": "ensure service is running"
+  },
+  "popupOllamaConnectFail": {
+    "message": "connection failed"
+  },
+  "engineLabelChrome": {
+    "message": "Chrome Local"
+  },
+  "engineLabelOllama": {
+    "message": "Ollama Qwen"
+  },
+  "engineLabelOpenAI": {
+    "message": "AI"
+  },
+  "engineLabelGoogle": {
+    "message": "Google"
+  },
+  "metaCached": {
+    "message": "Cached"
+  },
+  "retryLater": {
+    "message": "Please retry later"
+  },
+  "translateFailed": {
+    "message": "Translation failed: $ERR$",
+    "placeholders": {
+      "err": { "content": "$1" }
+    }
+  },
+  "tipTranslatePost": {
+    "message": "Translate post"
+  },
+  "tipHideTranslation": {
+    "message": "Hide translation"
+  },
+  "tipShowTranslation": {
+    "message": "Show translation"
+  },
+  "tipTranslating": {
+    "message": "Translating..."
+  },
+  "tipRetryTranslate": {
+    "message": "Retry translation"
+  },
+  "composerIdle": {
+    "message": "Detect: waiting"
+  },
+  "composerDetectedArrow": {
+    "message": "$LANG$ →",
+    "placeholders": {
+      "lang": { "content": "$1" }
+    }
+  },
+  "composerLangTip": {
+    "message": "Target language for composer"
+  },
+  "composerBtnTip": {
+    "message": "Translate & replace editor (Alt+T)"
+  },
+  "composerAppliedTip": {
+    "message": "Replaced"
+  },
+  "composerLivePreview": {
+    "message": "Live preview"
+  },
+  "composerPreviewMeta": {
+    "message": "Live · $ENGINE$",
+    "placeholders": {
+      "engine": { "content": "$1" }
+    }
+  },
+  "composerApplyTip": {
+    "message": "Apply translation only"
+  },
+  "composerBilingualTip": {
+    "message": "Apply original + translation"
+  },
+  "langJa": {
+    "message": "JA"
+  },
+  "langKo": {
+    "message": "KO"
+  },
+  "langZh": {
+    "message": "ZH"
+  },
+  "langEn": {
+    "message": "EN"
+  },
+  "langOther": {
+    "message": "Auto"
+  },
+  "chatClickTip": {
+    "message": "Click to translate message"
+  },
+  "imgBtnTip": {
+    "message": "Translate text inside image"
+  },
+  "imgScanningTip": {
+    "message": "Recognizing image text..."
+  },
+  "imgCompareTitle": {
+    "message": "Image ($OCR$ · $TR$)",
+    "placeholders": {
+      "ocr": { "content": "$1" },
+      "tr": { "content": "$2" }
+    }
+  },
+  "imgModeComposed": {
+    "message": "Rendered"
+  },
+  "imgModeOllama": {
+    "message": "Ollama"
+  },
+  "imgCompareOrigTip": {
+    "message": "Show original image (hold Space)"
+  },
+  "imgCompareTransTip": {
+    "message": "Back to translated image"
+  },
+  "imgCopyTip": {
+    "message": "Copy translated image text"
+  },
+  "imgCopiedTip": {
+    "message": "Copied"
+  },
+  "imgDownloadTip": {
+    "message": "Download translated image"
+  },
+  "imgZoomOutTip": {
+    "message": "Zoom out"
+  },
+  "imgZoomResetTip": {
+    "message": "Reset zoom and position"
+  },
+  "imgZoomInTip": {
+    "message": "Zoom in"
+  },
+  "imgFullscreenTip": {
+    "message": "Fullscreen"
+  },
+  "imgExitFullscreenTip": {
+    "message": "Exit fullscreen"
+  },
+  "imgCloseTip": {
+    "message": "Close"
+  },
+  "imgVisionTitle": {
+    "message": "Vision AI Image Translation"
+  },
+  "imgFailedTitle": {
+    "message": "Image translation failed"
+  },
+  "imgFailedMsg": {
+    "message": "Image translation failed"
+  },
+  "errContextInvalid": {
+    "message": "Extension updated, please reload page (F5)"
   }
 }

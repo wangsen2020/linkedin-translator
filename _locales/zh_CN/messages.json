@@ -3,6 +3,253 @@
     "message": "领英双语翻译助手 (LinkedIn Translator)"
   },
   "extDesc": {
-    "message": "领英信息流、评论、职位与私信原位双语对照翻译，支持输入框边写边译与本地/AI 多引擎。"
+    "message": "领英信息流、评论、职位、私信与图片原位双语对照翻译，支持输入框边写边译及本地 Ollama Qwen 多引擎。"
+  },
+  "popupTitle": {
+    "message": "领英翻译助手"
+  },
+  "popupEnabled": {
+    "message": "启用"
+  },
+  "popupReadLang": {
+    "message": "阅读译为"
+  },
+  "popupInputLang": {
+    "message": "输入译为"
+  },
+  "popupEngine": {
+    "message": "翻译引擎"
+  },
+  "engineAuto": {
+    "message": "自动 (Chrome 本地 → Google)"
+  },
+  "engineOllama": {
+    "message": "Ollama 本地大模型 (Qwen)"
+  },
+  "engineGoogle": {
+    "message": "Google 翻译"
+  },
+  "engineOpenAI": {
+    "message": "AI 大模型 (OpenAI)"
+  },
+  "popupAutoChat": {
+    "message": "私信自动"
+  },
+  "popupAutoFeed": {
+    "message": "动态自动"
+  },
+  "popupApiUrl": {
+    "message": "API 地址"
+  },
+  "popupApiKey": {
+    "message": "API Key"
+  },
+  "popupModel": {
+    "message": "模型名称"
+  },
+  "popupOllamaUrl": {
+    "message": "服务地址"
+  },
+  "popupOllamaModel": {
+    "message": "本地模型"
+  },
+  "popupRefreshTip": {
+    "message": "刷新本地 Ollama 模型列表"
+  },
+  "popupOllamaHint": {
+    "message": "将自动读取本机 Ollama 模型"
+  },
+  "popupStatusIdle": {
+    "message": "自动保存 · 输入框 Alt+T 翻译"
+  },
+  "popupSaved": {
+    "message": "已自动保存"
+  },
+  "popupCacheCleared": {
+    "message": "翻译缓存已清空"
+  },
+  "popupClearCacheTip": {
+    "message": "清空翻译缓存"
+  },
+  "popupOllamaScanning": {
+    "message": "正在检测本地 Ollama 模型..."
+  },
+  "popupOllamaNonExt": {
+    "message": "非扩展环境，保留默认配置"
+  },
+  "popupOllamaEmpty": {
+    "message": "已连接 Ollama，未检测到模型"
+  },
+  "popupOllamaFound": {
+    "message": "已检测到 $COUNT$ 个本地模型",
+    "placeholders": {
+      "count": { "content": "$1" }
+    }
+  },
+  "popupOllamaError": {
+    "message": "未连接本地 Ollama ($REASON$)",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupOllamaFallbackReason": {
+    "message": "请确认服务已启动"
+  },
+  "popupOllamaConnectFail": {
+    "message": "连接失败"
+  },
+  "engineLabelChrome": {
+    "message": "Chrome 本地"
+  },
+  "engineLabelOllama": {
+    "message": "Ollama Qwen"
+  },
+  "engineLabelOpenAI": {
+    "message": "AI 翻译"
+  },
+  "engineLabelGoogle": {
+    "message": "Google"
+  },
+  "metaCached": {
+    "message": "已缓存"
+  },
+  "retryLater": {
+    "message": "请稍后重试"
+  },
+  "translateFailed": {
+    "message": "翻译失败：$ERR$",
+    "placeholders": {
+      "err": { "content": "$1" }
+    }
+  },
+  "tipTranslatePost": {
+    "message": "翻译此内容"
+  },
+  "tipHideTranslation": {
+    "message": "收起译文"
+  },
+  "tipShowTranslation": {
+    "message": "显示译文"
+  },
+  "tipTranslating": {
+    "message": "翻译中..."
+  },
+  "tipRetryTranslate": {
+    "message": "重试翻译"
+  },
+  "composerIdle": {
+    "message": "识别: 待输入"
+  },
+  "composerDetectedArrow": {
+    "message": "$LANG$ →",
+    "placeholders": {
+      "lang": { "content": "$1" }
+    }
+  },
+  "composerLangTip": {
+    "message": "选择输入翻译目标语言"
+  },
+  "composerBtnTip": {
+    "message": "快捷键 Alt+T 用译文替换输入框"
+  },
+  "composerAppliedTip": {
+    "message": "已替换"
+  },
+  "composerLivePreview": {
+    "message": "实时译文预览"
+  },
+  "composerPreviewMeta": {
+    "message": "实时预览 · $ENGINE$",
+    "placeholders": {
+      "engine": { "content": "$1" }
+    }
+  },
+  "composerApplyTip": {
+    "message": "仅填入译文"
+  },
+  "composerBilingualTip": {
+    "message": "填入原文与译文双语对照"
+  },
+  "langJa": {
+    "message": "日语"
+  },
+  "langKo": {
+    "message": "韩语"
+  },
+  "langZh": {
+    "message": "中文"
+  },
+  "langEn": {
+    "message": "英文"
+  },
+  "langOther": {
+    "message": "其他"
+  },
+  "chatClickTip": {
+    "message": "点击翻译私信"
+  },
+  "imgBtnTip": {
+    "message": "识别并翻译图片中的文字与图表"
+  },
+  "imgScanningTip": {
+    "message": "识图中..."
+  },
+  "imgCompareTitle": {
+    "message": "译图对照 ($OCR$ · $TR$)",
+    "placeholders": {
+      "ocr": { "content": "$1" },
+      "tr": { "content": "$2" }
+    }
+  },
+  "imgModeComposed": {
+    "message": "已合成"
+  },
+  "imgModeOllama": {
+    "message": "Ollama"
+  },
+  "imgCompareOrigTip": {
+    "message": "切换原图对照（按住空格键临时看原图）"
+  },
+  "imgCompareTransTip": {
+    "message": "切回译图"
+  },
+  "imgCopyTip": {
+    "message": "复制图中译文"
+  },
+  "imgCopiedTip": {
+    "message": "已复制"
+  },
+  "imgDownloadTip": {
+    "message": "下载合成图片"
+  },
+  "imgZoomOutTip": {
+    "message": "缩小"
+  },
+  "imgZoomResetTip": {
+    "message": "重置缩放与位置"
+  },
+  "imgZoomInTip": {
+    "message": "放大"
+  },
+  "imgFullscreenTip": {
+    "message": "全屏"
+  },
+  "imgExitFullscreenTip": {
+    "message": "退出全屏"
+  },
+  "imgCloseTip": {
+    "message": "关闭"
+  },
+  "imgVisionTitle": {
+    "message": "Vision AI 识图翻译"
+  },
+  "imgFailedTitle": {
+    "message": "识图失败"
+  },
+  "imgFailedMsg": {
+    "message": "图片翻译失败"
+  },
+  "errContextInvalid": {
+    "message": "扩展已更新，请刷新当前页面（F5）"
   }
 }

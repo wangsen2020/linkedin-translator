@@ -1,14 +1,19 @@
 .lt-action-row {
   display: flex;
   align-items: center;
+  width: 100%;
+  flex-shrink: 0;
+  box-sizing: border-box;
   margin: 6px 0 4px 0;
 }
 
 .lt-translate-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   height: 24px;
-  padding: 0 10px;
+  min-width: 26px;
+  padding: 0 7px;
   border: 1px solid rgba(10, 102, 194, 0.35);
   border-radius: 12px;
   background: rgba(10, 102, 194, 0.06);
@@ -16,13 +21,46 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .lt-translate-btn:hover:not(:disabled) {
   background: rgba(10, 102, 194, 0.12);
   border-color: #0a66c2;
+}
+
+.lt-translate-btn.lt-is-active,
+.lt-img-tool-btn.lt-is-active {
+  background: #0a66c2;
+  border-color: #0a66c2;
+  color: #ffffff;
+}
+
+.lt-icon-svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.lt-btn-code {
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+@keyframes lt-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.lt-icon-spin {
+  animation: lt-spin 0.9s linear infinite;
 }
 
 .lt-translate-btn:disabled,
@@ -32,6 +70,9 @@
 }
 
 .lt-result-box {
+  width: 100%;
+  flex-shrink: 0;
+  box-sizing: border-box;
   margin: 6px 0 8px 0;
   padding: 10px 12px;
   border-left: 3px solid #0a66c2;
@@ -129,14 +170,20 @@
 }
 
 .lt-composer-apply-btn {
-  height: 22px;
-  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 26px;
+  padding: 0 7px;
   border: 1px solid #0a66c2;
-  border-radius: 11px;
+  border-radius: 12px;
   background: #0a66c2;
   color: #ffffff;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -175,15 +222,19 @@
   z-index: 2147483640;
   display: none;
   align-items: center;
-  height: 24px;
-  padding: 0 10px;
+  justify-content: center;
+  height: 26px;
+  width: 28px;
+  padding: 0;
   border: 1px solid rgba(10, 102, 194, 0.5);
-  border-radius: 12px;
+  border-radius: 13px;
   background: rgba(255, 255, 255, 0.94);
   color: #0a66c2;
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
 }
@@ -299,7 +350,14 @@
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
+}
+
+.lt-img-icon-btn {
+  width: 26px;
+  padding: 0;
 }
 
 .lt-img-tool-btn:first-child {
