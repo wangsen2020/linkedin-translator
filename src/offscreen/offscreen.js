@@ -4,9 +4,11 @@ import * as ort from '../../vendor/onnx/ort.min.mjs';
 import {
   computeMatchedFontSize,
   computeOcrScale,
+  extractProperNounBrands,
   filterNoiseWords,
   fitTextInBox,
   formatTranslatedChinese,
+  hasAlignedTextSibling,
   inferRegionAlignments,
   isLikelyCodeLine,
   isLikelyLogoOrBrandText,
@@ -623,18 +625,177 @@ function hasAdjacentLogoGraphic(ctx, region, bgRgb, imgW, imgH, allRegions) {
   });
 }
 
-function filterLogoRegions(ctx, regions, imgW, imgH) {
-  return (regions || []).filter((region) => {
-    if (!region || !region.bbox) return false;
-    if (isLikelyLogoOrBrandText(region.text, region.bbox, imgW, imgH)) return false;
-    const bgInfo = sampleDominantBorderColor(ctx, region.bbox, imgW, imgH);
+function isInsideCompactBadge(ctx, region, bgRgb, imgW, imgH, allRegions) {
+  const s = String(region?.text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const nonSpace = s.replace(/\s+/g, '');
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 2 || nonSpace.length > 14 || /[?!,;:]/.test(s)) {
+    return false;
+  }
+
+  const [br, bg, bb] = bgRgb || [255, 255, 255];
+  const chroma = Math.max(br, bg, bb) - Math.min(br, bg, bb);
+  const lum = 0.299 * br + 0.587 * bg + 0.114 * bb;
+  if (chroma < 32 && lum >= 155) return false;
+
+  const b = region.bbox;
+  const step = Math.max(2, Math.round(Math.min(imgW, imgH) / 260));
+  const maxRadius = Math.round(Math.min(imgW, imgH) * 0.35);
+  const px0 = Math.max(0, Math.floor(b.x0 - maxRadius));
+  const py0 = Math.max(0, Math.floor(b.y0 - maxRadius));
+  const px1 = Math.min(imgW, Math.ceil(b.x1 + maxRadius));
+  const py1 = Math.min(imgH, Math.ceil(b.y1 + maxRadius));
+  const pw = Math.max(1, px1 - px0);
+  const ph = Math.max(1, py1 - py0);
+  const gw = Math.floor(pw / step);
+  const gh = Math.floor(ph / step);
+  if (gw < 4 || gh < 4) return false;
+
+  const data = ctx.getImageData(px0, py0, pw, ph).data;
+  const visited = new Uint8Array(gw * gh);
+  const qx = [];
+  const qy = [];
+
+  const matchesBg = (gx, gy, tol) => {
+    const lx = gx * step;
+    const ly = gy * step;
+    if (lx < 0 || ly < 0 || lx >= pw || ly >= ph) return false;
+    const idx = (ly * pw + lx) * 4;
+    return Math.hypot(data[idx] - br, data[idx + 1] - bg, data[idx + 2] - bb) <= tol;
+  };
+
+  const pushSeed = (imgX, imgY) => {
+    const gx = Math.round((imgX - px0) / step);
+    const gy = Math.round((imgY - py0) / step);
+    if (gx < 0 || gx >= gw || gy < 0 || gy >= gh) return;
+    const k = gy * gw + gx;
+    if (!visited[k] && matchesBg(gx, gy, 42)) {
+      visited[k] = 1;
+      qx.push(gx);
+      qy.push(gy);
+    }
+  };
+
+  for (let x = Math.floor(b.x0) - 3; x <= Math.ceil(b.x1) + 3; x += step) {
+    pushSeed(x, b.y0 - 3);
+    pushSeed(x, b.y1 + 3);
+  }
+  for (let y = Math.floor(b.y0) - 3; y <= Math.ceil(b.y1) + 3; y += step) {
+    pushSeed(b.x0 - 3, y);
+    pushSeed(b.x1 + 3, y);
+  }
+
+  if (qx.length === 0) return false;
+
+  const maxVisited = Math.ceil((imgW * imgH * 0.085) / (step * step));
+  let head = 0;
+  let minGx = gw;
+  let maxGx = -1;
+  let minGy = gh;
+  let maxGy = -1;
+
+  while (head < qx.length) {
+    const gx = qx[head];
+    const gy = qy[head];
+    head += 1;
+
+    const imgX = px0 + gx * step;
+    const imgY = py0 + gy * step;
+    if (imgX <= 2 || imgX >= imgW - 3 || imgY <= 2 || imgY >= imgH - 3) {
+      return false;
+    }
     if (
-      hasAdjacentLogoGraphic(ctx, region, bgInfo.rgb, imgW, imgH, regions) &&
-      isLikelyLogoOrBrandText(region.text, region.bbox, imgW, imgH, { hasAdjacentGraphic: true })
+      (gx === 0 && px0 > 0) ||
+      (gx === gw - 1 && px1 < imgW) ||
+      (gy === 0 && py0 > 0) ||
+      (gy === gh - 1 && py1 < imgH)
     ) {
       return false;
     }
-    return true;
+    if (qx.length > maxVisited) {
+      return false;
+    }
+
+    if (gx < minGx) minGx = gx;
+    if (gx > maxGx) maxGx = gx;
+    if (gy < minGy) minGy = gy;
+    if (gy > maxGy) maxGy = gy;
+
+    const dirs = [
+      [gx + 1, gy],
+      [gx - 1, gy],
+      [gx, gy + 1],
+      [gx, gy - 1]
+    ];
+    for (let i = 0; i < 4; i += 1) {
+      const nx = dirs[i][0];
+      const ny = dirs[i][1];
+      if (nx < 0 || nx >= gw || ny < 0 || ny >= gh) continue;
+      const nk = ny * gw + nx;
+      if (!visited[nk] && matchesBg(nx, ny, 45)) {
+        visited[nk] = 1;
+        qx.push(nx);
+        qy.push(ny);
+      }
+    }
+  }
+
+  if (qx.length < 4 || maxGx < minGx || maxGy < minGy) return false;
+
+  const minX = px0 + minGx * step;
+  const maxX = px0 + (maxGx + 1) * step;
+  const minY = py0 + minGy * step;
+  const maxY = py0 + (maxGy + 1) * step;
+  const blobW = Math.max(1, maxX - minX);
+  const blobH = Math.max(1, maxY - minY);
+  const blobAspect = blobW / blobH;
+  const textH = Math.max(1, b.y1 - b.y0);
+
+  if (blobAspect < 0.38 || blobAspect > 2.25) return false;
+  if (blobH < textH * 1.45) return false;
+  if (hasAlignedTextSibling(region, allRegions, { x0: minX, y0: minY, x1: maxX, y1: maxY })) {
+    return false;
+  }
+
+  return true;
+}
+
+function isLikelyPhotoSceneNoise(region, bgInfo, allRegions) {
+  const s = String(region?.text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const nonSpace = s.replace(/\s+/g, '');
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.length !== 1 || nonSpace.length > 8) return false;
+  if (/^[$€£¥+\-\d.,%]+$/.test(nonSpace) || /[\u4e00-\u9fff]/.test(nonSpace)) return false;
+  if (bgInfo?.isTextured !== true) return false;
+  if (hasAlignedTextSibling(region, allRegions)) return false;
+
+  const conf = typeof region.confidence === 'number' ? region.confidence : 100;
+  const digitMixedLower = /^(?:\d[a-z]{2,}|[a-z]+\d[a-z]+)$/.test(nonSpace);
+  const steepPhotoTilt = Math.abs(region.angle || 0) >= 0.08;
+  return conf < 86 || digitMixedLower || steepPhotoTilt;
+}
+
+function filterLogoRegions(ctx, regions, imgW, imgH) {
+  const properNounBrands = extractProperNounBrands(regions);
+  return (regions || []).filter((region) => {
+    if (!region || !region.bbox) return false;
+    if (isLikelyLogoOrBrandText(region.text, region.bbox, imgW, imgH, { properNounBrands })) {
+      return false;
+    }
+    const bgInfo = sampleDominantBorderColor(ctx, region.bbox, imgW, imgH);
+    const isSceneNoise = isLikelyPhotoSceneNoise(region, bgInfo, regions);
+    const inCompactBadge = isInsideCompactBadge(ctx, region, bgInfo.rgb, imgW, imgH, regions);
+    const hasAdjacentGraphic = hasAdjacentLogoGraphic(ctx, region, bgInfo.rgb, imgW, imgH, regions);
+    return !isLikelyLogoOrBrandText(region.text, region.bbox, imgW, imgH, {
+      properNounBrands,
+      isSceneNoise,
+      inCompactBadge,
+      hasAdjacentGraphic
+    });
   });
 }
 

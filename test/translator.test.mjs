@@ -32,6 +32,8 @@ import {
   mergeSameLineRegions,
   computeOrientedBoxFromPolygon,
   isLikelyLogoOrBrandText,
+  extractProperNounBrands,
+  hasAlignedTextSibling,
   normalizeAllCapsForTranslation
 } from '../src/offscreen/text-layout.js';
 import { inpaintPatch, inpaintOrientedPatch } from '../src/offscreen/inpaint.js';
@@ -837,6 +839,46 @@ describe('Offscreen Text Layout', () => {
     expect(merged[0].text).toBe('Reassess Operating Conditions: Have water quality or system needs changed?');
     expect(merged[0].bbox).toEqual({ x0: 44, y0: 333, x1: 1092, y1: 364 });
     expect(merged[1].text).toBe('Separate Col');
+  });
+
+  it('filters position-independent stylized logos, body-matched brand nouns, compact badges, and scene noise', () => {
+    const properNounBrands = extractProperNounBrands([
+      { text: 'Enterprise AI Solutions Built for Your Industry' }, // Title-Case heading: excluded
+      { text: 'My little part in our big mission:' },
+      { text: 'empowering our people to shape the' },
+      { text: 'next chapter of Bel in Asia. Today marks Ogilvy.' }
+    ]);
+    expect(properNounBrands.has('bel')).toBe(true);
+    expect(properNounBrands.has('ogilvy')).toBe(true);
+    expect(properNounBrands.has('asia')).toBe(false);
+    expect(properNounBrands.has('today')).toBe(false);
+    expect(properNounBrands.has('enterprise')).toBe(false);
+    expect(properNounBrands.has('solutions')).toBe(false);
+
+    // Position-independent stylized brands anywhere in the image
+    const midBox = { x0: 220, y0: 300, x1: 290, y1: 330 };
+    expect(isLikelyLogoOrBrandText('GoGo.', midBox, 800, 800)).toBe(true);
+    expect(isLikelyLogoOrBrandText('squeeZ', midBox, 800, 800)).toBe(true);
+    expect(isLikelyLogoOrBrandText('GoGo squeeZ', midBox, 800, 800)).toBe(true);
+    expect(isLikelyLogoOrBrandText('YouTube', midBox, 800, 800)).toBe(true);
+
+    // Proper-noun brand match, compact enclosed badge, and photo scene noise
+    expect(isLikelyLogoOrBrandText('bel', { x0: 395, y0: 295, x1: 450, y1: 325 }, 512, 533, { properNounBrands })).toBe(true);
+    expect(isLikelyLogoOrBrandText('ACME', midBox, 800, 800, { inCompactBadge: true })).toBe(true);
+    expect(isLikelyLogoOrBrandText('9ooa', { x0: 218, y0: 23, x1: 354, y1: 68 }, 512, 533, { isSceneNoise: true })).toBe(true);
+
+    // Translatable banners, buttons, and normal headings remain untouched
+    expect(isLikelyLogoOrBrandText('GUIDED BY GOOD', { x0: 357, y0: 355, x1: 483, y1: 380 }, 512, 533)).toBe(false);
+    expect(isLikelyLogoOrBrandText('Contact Sales', midBox, 800, 800)).toBe(false);
+    expect(isLikelyLogoOrBrandText('Monty Media', midBox, 800, 800)).toBe(false);
+    expect(isLikelyLogoOrBrandText('PwC and Guidewire', { x0: 40, y0: 220, x1: 420, y1: 270 }, 800, 800, { properNounBrands })).toBe(false);
+
+    // Aligned siblings distinguish tabular cells outside a badge from isolated emblems
+    const cellA = { bbox: { x0: 100, y0: 200, x1: 180, y1: 220 } };
+    const cellB = { bbox: { x0: 100, y0: 230, x1: 185, y1: 250 } };
+    const isolated = { bbox: { x0: 395, y0: 295, x1: 450, y1: 325 } };
+    expect(hasAlignedTextSibling(cellA, [cellA, cellB], { x0: 90, y0: 195, x1: 190, y1: 225 })).toBe(true);
+    expect(hasAlignedTextSibling(isolated, [isolated, cellA, cellB], { x0: 375, y0: 265, x1: 470, y1: 355 })).toBe(false);
   });
 });
 

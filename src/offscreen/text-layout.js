@@ -411,6 +411,109 @@ export function computeOrientedBoxFromPolygon(box) {
   };
 }
 
+const NON_BRAND_PROPER_NOUNS = new Set([
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+  'september', 'october', 'november', 'december',
+  'asia', 'europe', 'africa', 'america', 'americas', 'australia', 'global', 'world',
+  'north', 'south', 'east', 'west',
+  'english', 'chinese', 'japanese', 'korean', 'french', 'german', 'spanish',
+  'today', 'tomorrow'
+]);
+
+/**
+ * Extract mid-sentence capitalized proper nouns (e.g. brand names like Bel, Ogilvy, Kimi)
+ * from multi-word sentence regions so standalone brand marks elsewhere in the image are skipped.
+ *
+ * @param {Array<{ text?: string }>} regions
+ * @returns {Set<string>}
+ */
+export function extractProperNounBrands(regions) {
+  const brands = new Set();
+  (regions || []).forEach((region) => {
+    const raw = String(region?.text || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!raw || !/[a-z]/.test(raw)) return;
+    const words = raw.split(/\s+/).filter(Boolean);
+    if (words.length < 4) return;
+
+    const alphaTokens = words
+      .map((w) => w.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, ''))
+      .filter((w) => /^[A-Za-z]+$/.test(w));
+    if (alphaTokens.length < 4) return;
+
+    const lowerStartCount = alphaTokens.filter((w) => /^[a-z]/.test(w)).length;
+    // Exclude Title-Case headings where most words start uppercase
+    if (lowerStartCount / alphaTokens.length < 0.4) return;
+
+    for (let i = 1; i < words.length; i += 1) {
+      const prevRaw = words[i - 1];
+      if (/[.!?:;—–]$/.test(prevRaw)) continue;
+
+      const cleaned = words[i]
+        .replace(/^["'“‘(\[]+/, '')
+        .replace(/['’]s$/i, '')
+        .replace(/[.,!?:;"”’)\]]+$/, '');
+      if (!/^[A-Z][a-zA-Z]{1,14}$/.test(cleaned) || !/[a-z]/.test(cleaned)) continue;
+
+      const lower = cleaned.toLowerCase();
+      if (!NON_BRAND_PROPER_NOUNS.has(lower)) {
+        brands.add(lower);
+      }
+    }
+  });
+  return brands;
+}
+
+/**
+ * Determine whether a region has an aligned horizontal or stacked vertical sibling nearby.
+ * Used to distinguish compact tabular/grid labels from isolated brand emblems or scene noise.
+ *
+ * @param {{ bbox?: { x0: number, y0: number, x1: number, y1: number }, orientedBox?: { h?: number } }} region
+ * @param {Array} allRegions
+ * @param {{ x0: number, y0: number, x1: number, y1: number }|null} [excludeBounds]
+ * @returns {boolean}
+ */
+export function hasAlignedTextSibling(region, allRegions, excludeBounds = null) {
+  const bA = region?.bbox;
+  if (!bA) return false;
+  const hA = region.orientedBox?.h || Math.max(1, bA.y1 - bA.y0);
+  const cyA = (bA.y0 + bA.y1) / 2;
+
+  return (allRegions || []).some((other) => {
+    if (!other || other === region || !other.bbox) return false;
+    const bB = other.bbox;
+    const ox = (bB.x0 + bB.x1) / 2;
+    const oy = (bB.y0 + bB.y1) / 2;
+    if (
+      excludeBounds &&
+      ox >= excludeBounds.x0 &&
+      ox <= excludeBounds.x1 &&
+      oy >= excludeBounds.y0 &&
+      oy <= excludeBounds.y1
+    ) {
+      return false;
+    }
+
+    const hB = other.orientedBox?.h || Math.max(1, bB.y1 - bB.y0);
+    const ratio = Math.max(hA, hB) / Math.max(1, Math.min(hA, hB));
+    if (ratio > 1.45) return false;
+
+    const cyB = (bB.y0 + bB.y1) / 2;
+    const sameRow =
+      Math.abs(cyA - cyB) <= Math.min(hA, hB) * 0.6 &&
+      Math.max(bB.x0 - bA.x1, bA.x0 - bB.x1) >= -12 &&
+      Math.max(bB.x0 - bA.x1, bA.x0 - bB.x1) <= Math.max(hA, hB) * 5;
+    if (sameRow) return true;
+
+    const horizOverlap = Math.min(bA.x1, bB.x1) - Math.max(bA.x0, bB.x0);
+    const alignedCol = horizOverlap > 0 || Math.abs(bA.x0 - bB.x0) <= 16;
+    const vGap = Math.max(bB.y0 - bA.y1, bA.y0 - bB.y1);
+    return alignedCol && vGap >= -4 && vGap <= Math.max(hA, hB) * 1.8;
+  });
+}
+
 /**
  * Detect brand LOGO / watermark / domain / handle tokens that should remain untranslated.
  *
@@ -418,7 +521,7 @@ export function computeOrientedBoxFromPolygon(box) {
  * @param {{ x0: number, y0: number, x1: number, y1: number }} bbox
  * @param {number} imgW
  * @param {number} imgH
- * @param {{ hasAdjacentGraphic?: boolean }} [opts]
+ * @param {{ hasAdjacentGraphic?: boolean, properNounBrands?: Set<string>, inCompactBadge?: boolean, isSceneNoise?: boolean }} [opts]
  * @returns {boolean}
  */
 export function isLikelyLogoOrBrandText(text, bbox, imgW, imgH, opts = {}) {
@@ -431,6 +534,43 @@ export function isLikelyLogoOrBrandText(text, bbox, imgW, imgH, opts = {}) {
   const words = s.split(/\s+/).filter(Boolean);
   if (words.length <= 2 && DOMAIN_OR_HANDLE_RE.test(nonSpace)) {
     return true;
+  }
+
+  if (opts.isSceneNoise === true) {
+    return true;
+  }
+
+  const cleanWords = words
+    .map((w) => w.replace(/[.·®™©]+$/g, '').replace(/^[.·]+/, ''))
+    .filter(Boolean);
+
+  if (!/[?!,;:]/.test(s) && !DATE_PHRASE_RE.test(s) && cleanWords.length > 0) {
+    if (
+      cleanWords.length === 1 &&
+      cleanWords[0].length <= 18 &&
+      (/[a-z][A-Z]/.test(cleanWords[0]) || /[™®©]/.test(s))
+    ) {
+      return true;
+    }
+    if (
+      cleanWords.length === 2 &&
+      nonSpace.length <= 18 &&
+      cleanWords.every((w) => /[a-z][A-Z]/.test(w) || /[™®©]/.test(w))
+    ) {
+      return true;
+    }
+    if (
+      opts.properNounBrands instanceof Set &&
+      cleanWords.length === 1 &&
+      cleanWords[0].length >= 2 &&
+      cleanWords[0].length <= 15 &&
+      opts.properNounBrands.has(cleanWords[0].toLowerCase())
+    ) {
+      return true;
+    }
+    if (opts.inCompactBadge === true && cleanWords.length <= 2 && nonSpace.length <= 14) {
+      return true;
+    }
   }
 
   if (!bbox) return false;
