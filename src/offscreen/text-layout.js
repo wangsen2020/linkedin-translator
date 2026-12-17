@@ -471,7 +471,9 @@ export function normalizePaddleOcrRegions(ocrResult, imgW, imgH) {
 
     const rawMean = typeof item.mean === 'number' ? item.mean : 1;
     const confidence = rawMean <= 1 ? rawMean * 100 : rawMean;
-    if (confidence < 55) return;
+    const alnumCount = (nonSpace.match(/[A-Za-z0-9]/g) || []).length;
+    const minConf = alnumCount >= 3 ? 45 : 55;
+    if (confidence < minConf) return;
 
     if (PURE_NUMBER_OR_RATING_RE.test(nonSpace)) return;
     if (isLikelyCodeLine(text)) return;
@@ -581,17 +583,38 @@ export function inferRegionAlignments(regions, imgW, opts = {}) {
 
   groups.forEach((group, gIndex) => {
     if (group.length >= 2) {
-      const x0s = group.map((idx) => list[idx].bbox.x0);
-      const x1s = group.map((idx) => list[idx].bbox.x1);
-      const cxs = group.map((idx) => (list[idx].bbox.x0 + list[idx].bbox.x1) / 2);
-      const leftSpread = Math.max(...x0s) - Math.min(...x0s);
-      const centerSpread = Math.max(...cxs) - Math.min(...cxs);
-      const rightSpread = Math.max(...x1s) - Math.min(...x1s);
+      const avgA =
+        group.reduce((sum, idx) => sum + (list[idx].angle || 0), 0) / group.length;
+      const useRotated = Math.abs(avgA) >= 0.014;
+      const cosA = Math.cos(avgA);
+      const sinA = Math.sin(avgA);
+
+      const uLefts = [];
+      const uCenters = [];
+      const uRights = [];
+      group.forEach((idx) => {
+        const r = list[idx];
+        const ob = r.orientedBox;
+        if (useRotated && ob) {
+          const uMid = ob.cx * cosA + ob.cy * sinA;
+          uLefts.push(uMid - ob.w / 2);
+          uCenters.push(uMid);
+          uRights.push(uMid + ob.w / 2);
+        } else {
+          uLefts.push(r.bbox.x0);
+          uCenters.push((r.bbox.x0 + r.bbox.x1) / 2);
+          uRights.push(r.bbox.x1);
+        }
+      });
+
+      const leftSpread = Math.max(...uLefts) - Math.min(...uLefts);
+      const centerSpread = Math.max(...uCenters) - Math.min(...uCenters);
+      const rightSpread = Math.max(...uRights) - Math.min(...uRights);
 
       let align = 'left';
-      if (centerSpread <= leftSpread * 0.85 && centerSpread <= rightSpread * 0.85) {
+      if (leftSpread >= 8 && centerSpread <= leftSpread * 0.6 && centerSpread <= rightSpread * 0.6) {
         align = 'center';
-      } else if (rightSpread <= leftSpread * 0.85) {
+      } else if (leftSpread >= 8 && rightSpread <= leftSpread * 0.6) {
         align = 'right';
       }
 
@@ -677,6 +700,132 @@ function mergeOrientedBoxes(sorted, angle) {
 }
 
 /**
+ * Merge horizontally adjacent fragments sitting on the same visual line
+ * (e.g. edge-clipped bottom ticker tails) while keeping distant columns separate.
+ *
+ * @param {Array} regions
+ * @returns {Array}
+ */
+export function mergeSameLineRegions(regions) {
+  const valid = (regions || []).filter((r) => r && r.bbox);
+  if (valid.length <= 1) return valid.map((r) => ({ ...r }));
+
+  const sorted = valid
+    .map((r) => ({ ...r }))
+    .sort((a, b) => {
+      const cyA = a.orientedBox?.cy ?? (a.bbox.y0 + a.bbox.y1) / 2;
+      const cyB = b.orientedBox?.cy ?? (b.bbox.y0 + b.bbox.y1) / 2;
+      return Math.abs(cyA - cyB) <= 6 ? a.bbox.x0 - b.bbox.x0 : cyA - cyB;
+    });
+
+  const used = new Set();
+  const merged = [];
+
+  for (let i = 0; i < sorted.length; i += 1) {
+    if (used.has(i)) continue;
+    used.add(i);
+    const chain = [sorted[i]];
+
+    let advanced = true;
+    while (advanced) {
+      advanced = false;
+      const cur = chain[chain.length - 1];
+      const angA = cur.angle || 0;
+      const hA = cur.orientedBox?.h || Math.max(1, cur.bbox.y1 - cur.bbox.y0);
+      const wA = cur.orientedBox?.w || Math.max(1, cur.bbox.x1 - cur.bbox.x0);
+      const cxA = cur.orientedBox?.cx ?? (cur.bbox.x0 + cur.bbox.x1) / 2;
+      const cyA = cur.orientedBox?.cy ?? (cur.bbox.y0 + cur.bbox.y1) / 2;
+
+      let bestIdx = -1;
+      let bestGapX = Infinity;
+
+      for (let j = 0; j < sorted.length; j += 1) {
+        if (used.has(j)) continue;
+        const cand = sorted[j];
+        const angB = cand.angle || 0;
+        if (Math.abs(angA - angB) > 0.055) continue;
+
+        const hB = cand.orientedBox?.h || Math.max(1, cand.bbox.y1 - cand.bbox.y0);
+        if (Math.max(hA, hB) / Math.min(hA, hB) > 1.45) continue;
+
+        const wB = cand.orientedBox?.w || Math.max(1, cand.bbox.x1 - cand.bbox.x0);
+        const cxB = cand.orientedBox?.cx ?? (cand.bbox.x0 + cand.bbox.x1) / 2;
+        const cyB = cand.orientedBox?.cy ?? (cand.bbox.y0 + cand.bbox.y1) / 2;
+
+        const avgA = (angA + angB) / 2;
+        let perpDiff;
+        let gapX;
+        if (Math.abs(avgA) >= 0.014) {
+          const dx = cxB - cxA;
+          const dy = cyB - cyA;
+          perpDiff = Math.abs(-dx * Math.sin(avgA) + dy * Math.cos(avgA));
+          const along = dx * Math.cos(avgA) + dy * Math.sin(avgA);
+          gapX = along - (wA + wB) / 2;
+        } else {
+          perpDiff = Math.abs(cyB - cyA);
+          gapX = cand.bbox.x0 - cur.bbox.x1;
+        }
+
+        if (
+          perpDiff <= Math.min(hA, hB) * 0.45 &&
+          gapX >= -4 &&
+          gapX <= Math.max(hA, hB) * 2.4 &&
+          gapX < bestGapX
+        ) {
+          bestGapX = gapX;
+          bestIdx = j;
+        }
+      }
+
+      if (bestIdx !== -1) {
+        used.add(bestIdx);
+        chain.push(sorted[bestIdx]);
+        advanced = true;
+      }
+    }
+
+    if (chain.length === 1) {
+      merged.push(chain[0]);
+      continue;
+    }
+
+    const avgAngle = chain.reduce((s, r) => s + (r.angle || 0), 0) / chain.length;
+    const finalAngle = Math.abs((avgAngle * 180) / Math.PI) >= 0.8 ? avgAngle : 0;
+    const orientedBox = mergeOrientedBoxes(chain, finalAngle);
+    const bbox = {
+      x0: Math.min(...chain.map((r) => r.bbox.x0)),
+      y0: Math.min(...chain.map((r) => r.bbox.y0)),
+      x1: Math.max(...chain.map((r) => r.bbox.x1)),
+      y1: Math.max(...chain.map((r) => r.bbox.y1))
+    };
+    const eraseRects = chain.flatMap((r) =>
+      Array.isArray(r.eraseRects) && r.eraseRects.length > 0
+        ? r.eraseRects
+        : [{ ...r.bbox, orientedBox: r.orientedBox }]
+    );
+    merged.push({
+      ...chain[0],
+      text: chain
+        .map((r) => String(r.text || '').trim())
+        .filter(Boolean)
+        .join(' '),
+      confidence:
+        chain.reduce((s, r) => s + (typeof r.confidence === 'number' ? r.confidence : 80), 0) /
+        chain.length,
+      medianWordHeight: medianNumber(
+        chain.map((r) => r.medianWordHeight || Math.max(1, r.bbox.y1 - r.bbox.y0))
+      ),
+      angle: finalAngle,
+      orientedBox,
+      bbox,
+      eraseRects
+    });
+  }
+
+  return merged;
+}
+
+/**
  * Merge stacked multi-line regions sharing a groupId into cohesive paragraph regions
  * for whole-sentence translation while preserving individual eraseRects.
  *
@@ -686,7 +835,7 @@ function mergeOrientedBoxes(sorted, angle) {
  * @returns {Array}
  */
 export function mergeParagraphRegions(regions, imgW, opts = {}) {
-  const list = (regions || []).map((r) => ({ ...r }));
+  const list = mergeSameLineRegions(regions);
   if (list.length === 0) return [];
   inferRegionAlignments(list, imgW, opts);
 

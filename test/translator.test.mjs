@@ -29,6 +29,7 @@ import {
   postProcessOcrText,
   formatTranslatedChinese,
   mergeParagraphRegions,
+  mergeSameLineRegions,
   computeOrientedBoxFromPolygon,
   isLikelyLogoOrBrandText
 } from '../src/offscreen/text-layout.js';
@@ -616,6 +617,81 @@ describe('Offscreen Text Layout', () => {
     expect(regions[1].align).toBe('left');
     expect(regions[2].align).toBe('left');
     expect(regions[3].align).toBe('right');
+  });
+
+  it('keeps nearly equal-width left-aligned tilted lines left-aligned, recovers clipped ticker tails, and merges same-line fragments', () => {
+    // Two tilted lines of nearly equal width (leftSpread ~ 2px in rotated coords, centerSpread ~ 1px)
+    const ang = -0.04;
+    const tiltedLines = inferRegionAlignments(
+      [
+        {
+          angle: ang,
+          orientedBox: { cx: 600, cy: 250, w: 200, h: 14, angle: ang },
+          bbox: { x0: 500, y0: 240, x1: 700, y1: 260 }
+        },
+        {
+          angle: ang,
+          orientedBox: { cx: 601, cy: 268, w: 198, h: 14, angle: ang },
+          bbox: { x0: 502, y0: 258, x1: 700, y1: 278 }
+        }
+      ],
+      800
+    );
+    expect(tiltedLines[0].align).toBe('left');
+    expect(tiltedLines[1].align).toBe('left');
+
+    // Edge-clipped ticker tail with mean=0.48 and >=3 alnum chars is retained by normalizePaddleOcrRegions
+    const norm = normalizePaddleOcrRegions(
+      {
+        src: [
+          {
+            text: '// CTV // FLAI',
+            mean: 0.48,
+            box: [
+              [650, 420],
+              [795, 418],
+              [795, 438],
+              [650, 440]
+            ]
+          }
+        ]
+      },
+      800,
+      450
+    );
+    expect(norm.length).toBe(1);
+    expect(norm[0].text).toBe('// CTV // FLAI');
+
+    // Same-line merger combines split ticker fragments while keeping wide two-column labels separate
+    const sameLine = mergeSameLineRegions([
+      {
+        text: 'AS REPORTED // NOT TESTED',
+        angle: 0,
+        bbox: { x0: 20, y0: 420, x1: 620, y1: 440 },
+        orientedBox: { cx: 320, cy: 430, w: 600, h: 20, angle: 0 }
+      },
+      {
+        text: '// CTV // FLAI',
+        angle: 0,
+        bbox: { x0: 638, y0: 420, x1: 790, y1: 440 },
+        orientedBox: { cx: 714, cy: 430, w: 152, h: 20, angle: 0 }
+      },
+      {
+        text: 'Left Col',
+        angle: 0,
+        bbox: { x0: 50, y0: 300, x1: 150, y1: 320 },
+        orientedBox: { cx: 100, cy: 310, w: 100, h: 20, angle: 0 }
+      },
+      {
+        text: 'Right Col',
+        angle: 0,
+        bbox: { x0: 450, y0: 300, x1: 560, y1: 320 },
+        orientedBox: { cx: 505, cy: 310, w: 110, h: 20, angle: 0 }
+      }
+    ]);
+    expect(sameLine.length).toBe(3);
+    const mergedTicker = sameLine.find((r) => r.text.includes('AS REPORTED'));
+    expect(mergedTicker.text).toBe('AS REPORTED // NOT TESTED // CTV // FLAI');
   });
 });
 
