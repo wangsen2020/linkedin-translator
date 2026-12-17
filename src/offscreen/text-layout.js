@@ -442,6 +442,59 @@ export function isLikelyLogoOrBrandText(text, bbox, imgW, imgH, opts = {}) {
   return false;
 }
 
+const COMMON_ALLCAPS_WORDS = new Set([
+  'IN', 'ON', 'AT', 'TO', 'OF', 'BY', 'OR', 'AS', 'IS', 'IT', 'BE', 'AN', 'NO', 'SO',
+  'IF', 'WE', 'US', 'MY', 'DO', 'GO', 'UP', 'HE', 'ME',
+  'THE', 'AND', 'FOR', 'NOT', 'BUT', 'ARE', 'WAS', 'ALL', 'ANY', 'CAN', 'DID', 'GET',
+  'GOT', 'HAD', 'HAS', 'HER', 'HIS', 'HOW', 'ITS', 'LET', 'MAY', 'NEW', 'NOR', 'NOW',
+  'OFF', 'OLD', 'ONE', 'OUR', 'OUT', 'OWN', 'PER', 'PUT', 'RUN', 'SAW', 'SAY', 'SEE',
+  'SET', 'SHE', 'TOO', 'TOP', 'TWO', 'USE', 'WAY', 'WHO', 'WHY', 'YOU', 'YET'
+]);
+
+/**
+ * Convert ALL-CAPS English text into natural sentence case before sending to MT,
+ * while preserving short uppercase acronyms (e.g. CDS, CTV, ITV, FAQ, AI) and alphanumeric codes.
+ */
+export function normalizeAllCapsForTranslation(text) {
+  const s = String(text || '');
+  if (!/[A-Z]/.test(s) || /[a-z]/.test(s)) {
+    return s;
+  }
+
+  let atSentenceStart = true;
+  return s.replace(/[A-Za-z0-9]+(?:'[A-Za-z0-9]+)*/g, (token, offset) => {
+    // Check punctuation between previous end and current offset? Handled via simple lookback slice.
+    if (offset > 0) {
+      const prevChar = s[offset - 1];
+      if (prevChar === '.' || prevChar === '!' || prevChar === '?' || prevChar === '\n') {
+        atSentenceStart = true;
+      }
+    }
+
+    // Preserve pure numbers or mixed alphanumeric codes (e.g. 3D, BREACH10DEC, B2B)
+    if (/\d/.test(token)) {
+      atSentenceStart = false;
+      return token;
+    }
+
+    const [base, suffix] = token.split("'");
+    const isLongWord = base.length >= 4;
+    const isCommonShort = COMMON_ALLCAPS_WORDS.has(base);
+
+    if (!isLongWord && !isCommonShort) {
+      atSentenceStart = false;
+      return token;
+    }
+
+    const lowerBase = base.toLowerCase();
+    const casedBase = atSentenceStart
+      ? lowerBase[0].toUpperCase() + lowerBase.slice(1)
+      : lowerBase;
+    atSentenceStart = false;
+    return suffix ? `${casedBase}'${suffix.toLowerCase()}` : casedBase;
+  });
+}
+
 /**
  * Convert esearch-ocr / PaddleOCR polygon detections into normalized region objects.
  *
@@ -630,12 +683,23 @@ export function inferRegionAlignments(regions, imgW, opts = {}) {
       const leftMargin = b.x0;
       const rightMargin = safeW - b.x1;
 
+      const sharesColumnLeftEdge = list.some((other, oIdx) => {
+        if (oIdx === idx || !other?.bbox) return false;
+        const ob = other.bbox;
+        const horizOverlap = Math.min(b.x1, ob.x1) - Math.max(b.x0, ob.x0);
+        return (
+          horizOverlap > 0 &&
+          Math.abs(ob.x0 - b.x0) <= 14 &&
+          Math.abs(ob.y0 - b.y0) <= 180
+        );
+      });
+
       let align = 'center';
-      if (boxW > safeW * 0.68 && leftMargin <= safeW * 0.18) {
+      if (sharesColumnLeftEdge || (boxW > safeW * 0.68 && leftMargin <= safeW * 0.18)) {
         align = 'left';
       } else if (Math.abs(cx - safeW / 2) <= safeW * 0.08) {
         align = 'center';
-      } else if (rightMargin <= safeW * 0.14 && leftMargin >= safeW * 0.55) {
+      } else if (rightMargin <= safeW * 0.10 && leftMargin >= safeW * 0.62 && boxW <= safeW * 0.30) {
         align = 'right';
       } else if (leftMargin <= safeW * 0.18) {
         align = 'left';

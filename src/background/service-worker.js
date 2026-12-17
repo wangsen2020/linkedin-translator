@@ -1,3 +1,5 @@
+import { normalizeAllCapsForTranslation } from '../offscreen/text-layout.js';
+
 const REQUEST_TIMEOUT_MS = 15000;
 
 async function fetchWithTimeout(url, options = {}) {
@@ -161,7 +163,8 @@ export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}
   const translateFn = (txt) =>
     useOpenAI ? translateWithOpenAI(txt, targetLang, settings) : translateWithGoogle(txt, targetLang);
 
-  const joined = ocrRes.regions.map((r) => r.text).join('\n');
+  const normalizedInputs = ocrRes.regions.map((r) => normalizeAllCapsForTranslation(r.text));
+  const joined = normalizedInputs.join('\n');
   const batchRes = await translateFn(joined);
   const splitLines = String(batchRes.translatedText || '').split('\n');
 
@@ -173,8 +176,8 @@ export async function translateImageLocalOCR(imageUrl, targetLang, settings = {}
     }));
   } else {
     translatedRegions = await Promise.all(
-      ocrRes.regions.map(async (r) => {
-        const res = await translateFn(r.text);
+      ocrRes.regions.map(async (r, i) => {
+        const res = await translateFn(normalizedInputs[i]);
         return { ...r, translatedText: res.translatedText };
       })
     );

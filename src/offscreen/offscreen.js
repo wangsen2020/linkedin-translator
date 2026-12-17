@@ -742,76 +742,54 @@ function hasLeftBulletIcon(ctx, region, bgRgb, imgW, imgH) {
   const [br, bg, bb] = bgRgb;
   const total = sw * sh;
   let ink = 0;
-  for (let i = 0; i < total; i += 1) {
-    const idx = i * 4;
-    if (Math.hypot(data[idx] - br, data[idx + 1] - bg, data[idx + 2] - bb) >= 45) {
-      ink += 1;
-    }
-  }
-  return ink / total >= 0.12;
-}
-
-async function clarifyTiltedRegionsWithDeskew(paddle, img, regions) {
-  if (!paddle?.rec || typeof esearchOcr?.warpDet !== 'function') return regions;
-
-  const targets = (regions || [])
-    .filter((r) => r && r.orientedBox && (Math.abs(r.angle || 0) >= 0.014 || r.confidence < 88))
-    .slice(0, 20);
-  if (targets.length === 0) return regions;
-
-  const cropCanvas = document.createElement('canvas');
-  const cctx = cropCanvas.getContext('2d', { willReadFrequently: true });
-
-  for (const region of targets) {
-    const ob = region.orientedBox;
-    if (ob.w < 12 || ob.h < 6) continue;
-
-    const scale = Math.max(2, Math.min(3.5, 52 / ob.h));
-    const padU = 10;
-    const padV = 8;
-    const cw = Math.max(24, Math.min(1800, Math.round((ob.w + padU * 2) * scale)));
-    const ch = Math.max(24, Math.min(280, Math.round((ob.h + padV * 2) * scale)));
-
-    cropCanvas.width = cw;
-    cropCanvas.height = ch;
-    cctx.save();
-    cctx.clearRect(0, 0, cw, ch);
-    cctx.imageSmoothingEnabled = true;
-    cctx.imageSmoothingQuality = 'high';
-    cctx.translate(cw / 2, ch / 2);
-    cctx.scale(scale, scale);
-    cctx.rotate(-(ob.angle || 0));
-    cctx.drawImage(img, -ob.cx, -ob.cy);
-    cctx.restore();
-
-    try {
-      const imgData = cctx.getImageData(0, 0, cw, ch);
-      const recOut = await paddle.rec(esearchOcr.warpDet(imgData));
-      const cand = recOut?.[0];
-      const candText = String(cand?.text || '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      const nonSpace = candText.replace(/\s+/g, '');
-      if (nonSpace.length < 2 || isLikelyCodeLine(candText)) continue;
-
-      const rawMean = typeof cand?.mean === 'number' ? cand.mean : 0;
-      const candConf = rawMean <= 1 ? rawMean * 100 : rawMean;
-      const origWords = region.text.split(/\s+/).filter(Boolean).length;
-      const candWords = candText.split(/\s+/).filter(Boolean).length;
-      if (
-        candWords >= origWords &&
-        (candConf > region.confidence + 1 ||
-          (Math.abs(ob.angle || 0) >= 0.014 && candConf >= 78 && candText.length >= region.text.length))
-      ) {
-        region.text = candText;
-        region.confidence = Math.max(region.confidence, candConf);
+  const colInk = new Uint8Array(sw);
+  for (let y = 0; y < sh; y += 1) {
+    for (let x = 0; x < sw; x += 1) {
+      const idx = (y * sw + x) * 4;
+      if (Math.hypot(data[idx] - br, data[idx + 1] - bg, data[idx + 2] - bb) >= 45) {
+        ink += 1;
+        colInk[x] = 1;
       }
-    } catch {
-      // Ignore single-crop rec error and retain primary detection
+    }
+  }
+  const inkRatio = ink / total;
+  if (inkRatio < 0.12 || inkRatio > 0.65) return false;
+
+  // Reject continuous vertical card borders: ink in top strip, middle, AND bottom strip in same column
+  const topY0 = Math.max(0, Math.round(b.y0 - 5));
+  const topY1 = Math.max(0, Math.round(b.y0 - 2));
+  const botY0 = Math.min(imgH, Math.round(b.y1 + 2));
+  const botY1 = Math.min(imgH, Math.round(b.y1 + 5));
+  if (topY1 - topY0 >= 2 && botY1 - botY0 >= 2) {
+    const topH = topY1 - topY0;
+    const botH = botY1 - botY0;
+    const topData = ctx.getImageData(x0, topY0, sw, topH).data;
+    const botData = ctx.getImageData(x0, botY0, sw, botH).data;
+    for (let x = 0; x < sw; x += 1) {
+      if (!colInk[x]) continue;
+      let hasTop = false;
+      let hasBot = false;
+      for (let dx = -1; dx <= 1; dx += 1) {
+        const cx = x + dx;
+        if (cx < 0 || cx >= sw) continue;
+        for (let ty = 0; ty < topH && !hasTop; ty += 1) {
+          const ti = (ty * sw + cx) * 4;
+          if (Math.hypot(topData[ti] - br, topData[ti + 1] - bg, topData[ti + 2] - bb) >= 45) {
+            hasTop = true;
+          }
+        }
+        for (let by = 0; by < botH && !hasBot; by += 1) {
+          const bi = (by * sw + cx) * 4;
+          if (Math.hypot(botData[bi] - br, botData[bi + 1] - bg, botData[bi + 2] - bb) >= 45) {
+            hasBot = true;
+          }
+        }
+      }
+      if (hasTop && hasBot) return false;
     }
   }
 
-  return regions;
+  return true;
 }
 
 /**
@@ -1123,9 +1101,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         paddleInstance = await getPaddleOcr();
         const paddleRes = await paddleInstance.ocr(srcCanvas);
         regions = normalizePaddleOcrRegions(paddleRes, img.naturalWidth, img.naturalHeight);
-        if (regions.length > 0) {
-          regions = await clarifyTiltedRegionsWithDeskew(paddleInstance, img, regions);
-        }
       } catch (paddleErr) {
         console.warn('[LT] PP-OCRv4 failed, falling back to Tesseract:', paddleErr);
         regions = [];

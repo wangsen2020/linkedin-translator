@@ -31,7 +31,8 @@ import {
   mergeParagraphRegions,
   mergeSameLineRegions,
   computeOrientedBoxFromPolygon,
-  isLikelyLogoOrBrandText
+  isLikelyLogoOrBrandText,
+  normalizeAllCapsForTranslation
 } from '../src/offscreen/text-layout.js';
 import { inpaintPatch, inpaintOrientedPatch } from '../src/offscreen/inpaint.js';
 
@@ -714,6 +715,49 @@ describe('Offscreen Text Layout', () => {
     expect(lockedBoxes.length).toBe(2);
     expect(lockedBoxes[0].bbox).toEqual({ x0: 140, y0: 410, x1: 350, y1: 432 });
     expect(lockedBoxes[1].bbox).toEqual({ x0: 368, y0: 410, x1: 620, y1: 432 });
+  });
+
+  it('normalizes ALL-CAPS text for translation while preserving short acronyms and mixed case', () => {
+    expect(
+      normalizeAllCapsForTranslation('CDS SUPERSTORES CYBER INCIDENT // PER THE COMPANY // NOT TESTED')
+    ).toBe('CDS superstores cyber incident // per the company // not tested');
+
+    expect(
+      normalizeAllCapsForTranslation('PER CDS FAQ AND ITV, READ 17 DEC 2026. BREACH10DEC')
+    ).toBe('Per CDS FAQ and ITV, read 17 DEC 2026. BREACH10DEC');
+
+    expect(
+      normalizeAllCapsForTranslation('SkillsDigital4u: Read FAQ & David Ogilvy')
+    ).toBe('SkillsDigital4u: Read FAQ & David Ogilvy');
+  });
+
+  it('keeps single-line right-card rows left-aligned when sharing column x0 with siblings', () => {
+    const regions = [
+      {
+        text: 'Row 1 wrapped',
+        lines: [
+          { text: 'THE RANGE: NAME, EMAIL AND', bbox: { x0: 510, y0: 180, x1: 710, y1: 196 } },
+          { text: 'PHONE NUMBER AFFECTED', bbox: { x0: 510, y0: 202, x1: 690, y1: 218 } }
+        ],
+        bbox: { x0: 510, y0: 180, x1: 710, y1: 218 }
+      },
+      {
+        text: 'THE RANGE: ORDER AND SOME CARD DETAILS MAY BE AFFECTED',
+        lines: [
+          { text: 'THE RANGE: ORDER AND SOME CARD', bbox: { x0: 510, y0: 250, x1: 748, y1: 266 } }
+        ],
+        bbox: { x0: 510, y0: 250, x1: 748, y1: 266 }
+      },
+      {
+        text: 'David Ogilvy',
+        lines: [{ text: 'David Ogilvy', bbox: { x0: 620, y0: 440, x1: 760, y1: 460 } }],
+        bbox: { x0: 620, y0: 440, x1: 760, y1: 460 }
+      }
+    ];
+    const aligned = inferRegionAlignments(regions, 800);
+    expect(aligned[0].align).toBe('left');
+    expect(aligned[1].align).toBe('left');
+    expect(aligned[2].align).toBe('right');
   });
 });
 
