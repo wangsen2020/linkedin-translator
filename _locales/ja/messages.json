@@ -1,0 +1,255 @@
+{
+  "extName": {
+    "message": "LinkedIn 翻訳 — 投稿・メッセージ・画像をその場で双方向翻訳"
+  },
+  "extDesc": {
+    "message": "LinkedIn の投稿・メッセージ・画像内テキストを自動翻訳。母国語で入力しながら英語や日本語へリアルタイム翻訳して送信できます。"
+  },
+  "popupTitle": {
+    "message": "LinkedIn 翻訳"
+  },
+  "popupEnabled": {
+    "message": "有効"
+  },
+  "popupReadLang": {
+    "message": "閲覧言語"
+  },
+  "popupInputLang": {
+    "message": "入力言語"
+  },
+  "popupEngine": {
+    "message": "翻訳方式"
+  },
+  "engineAuto": {
+    "message": "自動 (Chrome → Google)"
+  },
+  "engineOllama": {
+    "message": "Ollama ローカル (Qwen)"
+  },
+  "engineGoogle": {
+    "message": "Google 翻訳"
+  },
+  "engineOpenAI": {
+    "message": "OpenAI 互換 AI"
+  },
+  "popupAutoChat": {
+    "message": "DM 自動"
+  },
+  "popupAutoFeed": {
+    "message": "投稿自動"
+  },
+  "popupApiUrl": {
+    "message": "API URL"
+  },
+  "popupApiKey": {
+    "message": "API キー"
+  },
+  "popupModel": {
+    "message": "モデル名"
+  },
+  "popupOllamaUrl": {
+    "message": "サーバー"
+  },
+  "popupOllamaModel": {
+    "message": "ローカル"
+  },
+  "popupRefreshTip": {
+    "message": "ローカル Ollama モデルを更新"
+  },
+  "popupOllamaHint": {
+    "message": "ローカルの Ollama モデルを自動取得"
+  },
+  "popupStatusIdle": {
+    "message": "自動保存 · 入力欄 Alt+T で翻訳"
+  },
+  "popupSaved": {
+    "message": "保存しました"
+  },
+  "popupCacheCleared": {
+    "message": "キャッシュを削除しました"
+  },
+  "popupClearCacheTip": {
+    "message": "翻訳キャッシュを削除"
+  },
+  "popupOllamaScanning": {
+    "message": "ローカル Ollama モデルを確認中..."
+  },
+  "popupOllamaNonExt": {
+    "message": "拡張機能外のため既定設定を保持"
+  },
+  "popupOllamaEmpty": {
+    "message": "Ollama に接続しましたがモデルがありません"
+  },
+  "popupOllamaFound": {
+    "message": "$COUNT$ 個のローカルモデルを検出",
+    "placeholders": {
+      "count": { "content": "$1" }
+    }
+  },
+  "popupOllamaError": {
+    "message": "Ollama 未接続 ($REASON$)",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupOllamaFallbackReason": {
+    "message": "起動を確認してください"
+  },
+  "popupOllamaConnectFail": {
+    "message": "接続失敗"
+  },
+  "engineLabelChrome": {
+    "message": "Chrome ローカル"
+  },
+  "engineLabelOllama": {
+    "message": "Ollama Qwen"
+  },
+  "engineLabelOpenAI": {
+    "message": "AI 翻訳"
+  },
+  "engineLabelGoogle": {
+    "message": "Google"
+  },
+  "metaCached": {
+    "message": "キャッシュ"
+  },
+  "retryLater": {
+    "message": "後ほど再試行してください"
+  },
+  "translateFailed": {
+    "message": "翻訳失敗: $ERR$",
+    "placeholders": {
+      "err": { "content": "$1" }
+    }
+  },
+  "tipTranslatePost": {
+    "message": "この投稿を翻訳"
+  },
+  "tipHideTranslation": {
+    "message": "訳文を隠す"
+  },
+  "tipShowTranslation": {
+    "message": "訳文を表示"
+  },
+  "tipTranslating": {
+    "message": "翻訳中..."
+  },
+  "tipRetryTranslate": {
+    "message": "再翻訳する"
+  },
+  "composerIdle": {
+    "message": "判定: 入力待ち"
+  },
+  "composerDetectedArrow": {
+    "message": "$LANG$ →",
+    "placeholders": {
+      "lang": { "content": "$1" }
+    }
+  },
+  "composerLangTip": {
+    "message": "入力翻訳の先言語を選択"
+  },
+  "composerBtnTip": {
+    "message": "Alt+T で訳文に置換"
+  },
+  "composerAppliedTip": {
+    "message": "置換しました"
+  },
+  "composerLivePreview": {
+    "message": "リアルタイム訳文"
+  },
+  "composerPreviewMeta": {
+    "message": "プレビュー · $ENGINE$",
+    "placeholders": {
+      "engine": { "content": "$1" }
+    }
+  },
+  "composerApplyTip": {
+    "message": "訳文のみ適用"
+  },
+  "composerBilingualTip": {
+    "message": "原文と訳文を両方適用"
+  },
+  "langJa": {
+    "message": "日本語"
+  },
+  "langKo": {
+    "message": "韓国語"
+  },
+  "langZh": {
+    "message": "中国語"
+  },
+  "langEn": {
+    "message": "英語"
+  },
+  "langOther": {
+    "message": "その他"
+  },
+  "chatClickTip": {
+    "message": "クリックしてメッセージを翻訳"
+  },
+  "imgBtnTip": {
+    "message": "画像内の文字を認識して翻訳"
+  },
+  "imgScanningTip": {
+    "message": "画像文字を認識中..."
+  },
+  "imgCompareTitle": {
+    "message": "画像翻訳 ($OCR$ · $TR$)",
+    "placeholders": {
+      "ocr": { "content": "$1" },
+      "tr": { "content": "$2" }
+    }
+  },
+  "imgModeComposed": {
+    "message": "合成済"
+  },
+  "imgModeOllama": {
+    "message": "Ollama"
+  },
+  "imgCompareOrigTip": {
+    "message": "元画像と比較 (Space長押しで一時表示)"
+  },
+  "imgCompareTransTip": {
+    "message": "訳図に戻る"
+  },
+  "imgCopyTip": {
+    "message": "画像内の訳文をコピー"
+  },
+  "imgCopiedTip": {
+    "message": "コピーしました"
+  },
+  "imgDownloadTip": {
+    "message": "翻訳画像をダウンロード"
+  },
+  "imgZoomOutTip": {
+    "message": "縮小"
+  },
+  "imgZoomResetTip": {
+    "message": "倍率と位置をリセット"
+  },
+  "imgZoomInTip": {
+    "message": "拡大"
+  },
+  "imgFullscreenTip": {
+    "message": "全画面"
+  },
+  "imgExitFullscreenTip": {
+    "message": "全画面を終了"
+  },
+  "imgCloseTip": {
+    "message": "閉じる"
+  },
+  "imgVisionTitle": {
+    "message": "Vision AI 画像翻訳"
+  },
+  "imgFailedTitle": {
+    "message": "画像翻訳失敗"
+  },
+  "imgFailedMsg": {
+    "message": "画像の翻訳に失敗しました"
+  },
+  "errContextInvalid": {
+    "message": "拡張機能が更新されました。ページを再読み込み (F5) してください"
+  }
+}

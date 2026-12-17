@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Popup Harness</title>
+</head>
+<body style="margin:0;padding:0;background:#fff;">
+  <script>
+    (async () => {
+      const lang = new URLSearchParams(location.search).get('lang') || 'en';
+      const msgRes = await fetch(`../../_locales/${lang}/messages.json`);
+      const catalog = await msgRes.json();
+
+      window.chrome = {
+        runtime: {
+          id: 'harness',
+          getURL: (p) => `../../${p}`,
+          getManifest: () => ({ version: '1.0.0' }),
+          sendMessage: async () => ({ ok: true, models: ['qwen3:8b-local'] }),
+        },
+        i18n: {
+          getUILanguage: () => (lang === 'zh_CN' ? 'zh-CN' : lang),
+          getMessage: (key, subs) => {
+            const entry = catalog[key];
+            if (!entry) return '';
+            let out = entry.message || '';
+            if (Array.isArray(subs)) {
+              subs.forEach((v, i) => { out = out.replace(new RegExp(`\\$${i + 1}`, 'g'), String(v)); });
+            }
+            return out;
+          }
+        },
+        storage: {
+          sync: {
+            get: async () => ({
+              lt_settings: {
+                enabled: true,
+                targetLang: 'zh-CN',
+                inputTargetLang: 'en',
+                engine: 'auto',
+                autoTranslateFeed: true,
+                autoTranslateChat: true,
+                ollamaBaseUrl: 'http://127.0.0.1:11434',
+                ollamaModel: 'qwen3:8b-local'
+              }
+            }),
+            set: async () => {},
+          },
+          local: {
+            remove: async () => {},
+          }
+        }
+      };
+
+      const htmlRes = await fetch('../../src/popup/popup.html');
+      const htmlText = await htmlRes.text();
+      const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+
+      const cssLink = document.createElement('link');
+      cssLink.rel = 'stylesheet';
+      cssLink.href = '../../src/popup/popup.css';
+      document.head.appendChild(cssLink);
+
+      document.body.innerHTML = doc.body.innerHTML;
+      await new Promise((resolve) => { cssLink.onload = resolve; setTimeout(resolve, 400); });
+      await import('../../src/popup/popup.js');
+      await new Promise((r) => setTimeout(r, 200));
+      window.top.__READY = true;
+    })();
+  </script>
+</body>
+</html>
