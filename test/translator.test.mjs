@@ -573,7 +573,13 @@ describe('Offscreen Text Layout', () => {
       }
     }
     const rotOb = { cx: 18, cy: 12, w: 20, h: 8, angle: -0.15 };
-    // Place dark foreground pixel at center (18, 12)
+    // Place dark foreground pixels both at center AND right on the box edges (testing dilation never fills 0,0,0 black)
+    for (let x = 7; x <= 29; x += 1) {
+      const edgeIdx = (8 * pw + x) * 4;
+      rotData[edgeIdx] = 20;
+      rotData[edgeIdx + 1] = 15;
+      rotData[edgeIdx + 2] = 25;
+    }
     const centerIdx = (12 * pw + 18) * 4;
     rotData[centerIdx] = 20;
     rotData[centerIdx + 1] = 15;
@@ -581,6 +587,14 @@ describe('Offscreen Text Layout', () => {
     inpaintOrientedPatch(rotData, pw, ph, 0, 0, rotOb, 2, [240, 235, 248]);
     expect(rotData[centerIdx]).toBeGreaterThanOrEqual(235);
     expect(rotData[centerIdx + 2]).toBeGreaterThanOrEqual(244);
+    for (let y = 5; y <= 19; y += 1) {
+      for (let x = 4; x <= 32; x += 1) {
+        const idx = (y * pw + x) * 4;
+        expect(rotData[idx]).toBeGreaterThanOrEqual(230);
+        expect(rotData[idx + 1]).toBeGreaterThanOrEqual(225);
+        expect(rotData[idx + 2]).toBeGreaterThanOrEqual(235);
+      }
+    }
   });
 });
 

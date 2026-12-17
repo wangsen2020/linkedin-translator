@@ -322,7 +322,6 @@ export function inpaintOrientedPatch(
       const dx = patchOriginX + px - cx;
       const u = dx * cosA + dy * sinA;
       const v = -dx * sinA + dy * cosA;
-      if (Math.abs(u) > wHalf || Math.abs(v) > hHalf) continue;
 
       const iu = Math.max(0, Math.min(uLen - 1, Math.round(u + wHalf)));
       const t = hHalf > 0 ? Math.max(0, Math.min(1, (v + hHalf) / (2 * hHalf))) : 0.5;
@@ -335,9 +334,11 @@ export function inpaintOrientedPatch(
       bgEstG[mIdx] = bgg;
       bgEstB[mIdx] = bgb;
 
-      const pIdx = mIdx * 4;
-      if (colorDist(patchData[pIdx], patchData[pIdx + 1], patchData[pIdx + 2], bgr, bgg, bgb) >= strokeThreshold) {
-        mask[mIdx] = 1;
+      if (Math.abs(u) <= wHalf && Math.abs(v) <= hHalf) {
+        const pIdx = mIdx * 4;
+        if (colorDist(patchData[pIdx], patchData[pIdx + 1], patchData[pIdx + 2], bgr, bgg, bgb) >= strokeThreshold) {
+          mask[mIdx] = 1;
+        }
       }
     }
   }
