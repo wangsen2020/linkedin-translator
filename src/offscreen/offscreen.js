@@ -258,8 +258,9 @@ function sampleTextColor(ctx, rects, bgRgb, imgW, imgH) {
 function measureInkMetrics(ctx, rects, bgRgb, imgW, imgH) {
   const [br, bg, bb] = bgRgb;
   const wordInkHeights = [];
-  let inkPixels = 0;
-  let totalPixels = 0;
+  const wordCoreHeights = [];
+  let activeInkSum = 0;
+  let activeAreaSum = 0;
 
   (rects || []).forEach((rect) => {
     const sx = Math.max(0, Math.round(rect.x0));
@@ -268,35 +269,79 @@ function measureInkMetrics(ctx, rects, bgRgb, imgW, imgH) {
     const sh = Math.max(1, Math.min(imgH - sy, Math.round(rect.y1 - rect.y0)));
     const data = ctx.getImageData(sx, sy, sw, sh).data;
 
-    let minRow = sh;
-    let maxRow = -1;
+    const rowCounts = new Int32Array(sh);
+    const rowMinCol = new Int32Array(sh);
+    const rowMaxCol = new Int32Array(sh);
+    let peakRow = 0;
+
     for (let y = 0; y < sh; y += 1) {
-      let rowHasInk = false;
+      let rowInk = 0;
+      let rMin = sw;
+      let rMax = -1;
       for (let x = 0; x < sw; x += 1) {
         const idx = (y * sw + x) * 4;
         const dist = Math.hypot(data[idx] - br, data[idx + 1] - bg, data[idx + 2] - bb);
-        totalPixels += 1;
         if (dist >= 48) {
-          inkPixels += 1;
-          rowHasInk = true;
+          rowInk += 1;
+          if (x < rMin) rMin = x;
+          if (x > rMax) rMax = x;
         }
       }
-      if (rowHasInk) {
-        if (y < minRow) minRow = y;
-        if (y > maxRow) maxRow = y;
+      rowCounts[y] = rowInk;
+      rowMinCol[y] = rMin;
+      rowMaxCol[y] = rMax;
+      if (rowInk > peakRow) peakRow = rowInk;
+    }
+
+    if (peakRow === 0) return;
+
+    const spanThresh = Math.max(1, Math.round(peakRow * 0.12));
+    const coreThresh = Math.max(1, Math.round(peakRow * 0.35));
+    let minSpanY = sh;
+    let maxSpanY = -1;
+    let minCoreY = sh;
+    let maxCoreY = -1;
+    let minCol = sw;
+    let maxCol = -1;
+    let activeInk = 0;
+
+    for (let y = 0; y < sh; y += 1) {
+      const cnt = rowCounts[y];
+      if (cnt >= spanThresh) {
+        if (y < minSpanY) minSpanY = y;
+        if (y > maxSpanY) maxSpanY = y;
+        if (rowMinCol[y] < minCol) minCol = rowMinCol[y];
+        if (rowMaxCol[y] > maxCol) maxCol = rowMaxCol[y];
+        activeInk += cnt;
+      }
+      if (cnt >= coreThresh) {
+        if (y < minCoreY) minCoreY = y;
+        if (y > maxCoreY) maxCoreY = y;
       }
     }
 
-    const wordInkH = maxRow >= minRow ? maxRow - minRow + 1 : 0;
-    if (wordInkH >= 4) {
-      wordInkHeights.push(wordInkH);
+    const spanH = maxSpanY >= minSpanY ? maxSpanY - minSpanY + 1 : 0;
+    const coreH = maxCoreY >= minCoreY ? maxCoreY - minCoreY + 1 : 0;
+    if (spanH >= 3) {
+      wordInkHeights.push(spanH);
+    }
+    if (coreH >= 2) {
+      wordCoreHeights.push(coreH);
+    }
+    if (spanH > 0 && maxCol >= minCol) {
+      const activeColW = Math.max(1, maxCol - minCol + 1);
+      activeInkSum += activeInk;
+      activeAreaSum += spanH * activeColW;
     }
   });
 
   wordInkHeights.sort((a, b) => a - b);
+  wordCoreHeights.sort((a, b) => a - b);
   const inkHeight = wordInkHeights.length > 0 ? wordInkHeights[Math.floor(wordInkHeights.length / 2)] : 0;
-  const isBold = totalPixels > 0 ? inkPixels / totalPixels >= 0.28 : true;
-  return { inkHeight, isBold };
+  const coreHeight = wordCoreHeights.length > 0 ? wordCoreHeights[Math.floor(wordCoreHeights.length / 2)] : 0;
+  const activeDensity = activeAreaSum > 0 ? activeInkSum / activeAreaSum : 0;
+  const isBold = inkHeight >= 12 ? activeDensity >= 0.37 : activeDensity >= 0.45;
+  return { inkHeight, coreHeight, isBold };
 }
 
 function probeSafeHorizontalBounds(ctx, region, bgRgb, imgW, imgH, allRegions) {
@@ -313,7 +358,8 @@ function probeSafeHorizontalBounds(ctx, region, bgRgb, imgW, imgH, allRegions) {
   (allRegions || []).forEach((other) => {
     if (!other || other === region || !other.bbox) return;
     const otherMidY = (other.bbox.y0 + other.bbox.y1) / 2;
-    if (Math.abs(otherMidY - midY) >= bboxH * 0.75) return;
+    const vertOverlap = Math.min(bbox.y1, other.bbox.y1) - Math.max(bbox.y0, other.bbox.y0);
+    if (vertOverlap <= 0 && Math.abs(otherMidY - midY) >= bboxH * 0.75) return;
     if (other.bbox.x1 <= bbox.x0 + 4) {
       hardMinX = Math.max(hardMinX, Math.floor(other.bbox.x1) + 6);
     }
@@ -322,7 +368,7 @@ function probeSafeHorizontalBounds(ctx, region, bgRgb, imgW, imgH, allRegions) {
     }
   });
 
-  const maxExpand = Math.min(Math.max(40, Math.round(bboxW * 0.9)), 140);
+  const maxExpand = Math.min(Math.max(20, Math.round(bboxW * 0.65)), Math.round(Math.max(10, bboxH) * 6), 120);
   const leftLimit = Math.max(hardMinX, origX0 - maxExpand);
   const rightLimit = Math.min(hardMaxX, origX1 + maxExpand);
 
@@ -811,8 +857,9 @@ function buildInpaintedBackground(srcCanvas, regions) {
     region.bgColor = bgInfo.rgb;
     region.isTexturedBg = bgInfo.isTextured;
     region.textColor = sampleTextColor(ctx, region.eraseRects, bgInfo.rgb, w, h);
-    const { inkHeight, isBold } = measureInkMetrics(ctx, region.eraseRects, bgInfo.rgb, w, h);
+    const { inkHeight, coreHeight, isBold } = measureInkMetrics(ctx, region.eraseRects, bgInfo.rgb, w, h);
     region.inkHeight = inkHeight;
+    region.coreHeight = coreHeight;
     region.isBold = isBold;
     const { safeX0, safeX1 } = probeSafeHorizontalBounds(ctx, region, bgInfo.rgb, w, h, regions);
     region.safeX0 = safeX0;
@@ -858,15 +905,18 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
 
   const computedFonts = regionList.map((region) => {
     if (!region || !region.bbox) return 14;
-    const drawY = Math.max(2, Math.min(h - 14, Math.round(region.bbox.y0)));
-    const bboxH = Math.max(12, Math.min(Math.round(region.bbox.y1) - drawY, h - drawY - 4));
+    const lineCount = Math.max(1, region.lineCount || 1);
+    const drawY = Math.max(2, Math.min(h - 6, Math.round(region.bbox.y0)));
+    const rawBboxH = Math.max(4, Math.min(Math.round(region.bbox.y1) - drawY, h - drawY - 2));
     const singleLineH = region.orientedBox?.h
-      ? Math.max(10, region.orientedBox.h / Math.max(1, region.lineCount || 1))
-      : bboxH;
+      ? Math.max(4, region.orientedBox.h / lineCount)
+      : Math.max(4, rawBboxH / lineCount);
     return computeMatchedFontSize({
       inkHeight: region.inkHeight,
+      coreHeight: region.coreHeight,
       medianWordHeight: region.medianWordHeight,
-      bboxH: singleLineH
+      bboxH: singleLineH,
+      text: region.text
     });
   });
 
@@ -895,14 +945,15 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
     const displayText = formatTranslatedChinese(region.translatedText);
     if (!displayText) return;
 
-    const origX0 = Math.max(4, Math.min(w - 16, Math.round(region.bbox.x0)));
-    const origX1 = Math.max(origX0 + 12, Math.min(w - 4, Math.round(region.bbox.x1)));
-    const drawY = Math.max(2, Math.min(h - 14, Math.round(region.bbox.y0)));
-    const origW = Math.max(12, origX1 - origX0);
-    const bboxH = Math.max(12, Math.min(Math.round(region.bbox.y1) - drawY, h - drawY - 4));
+    const origX0 = Math.max(2, Math.min(w - 8, Math.round(region.bbox.x0)));
+    const origX1 = Math.max(origX0 + 6, Math.min(w - 2, Math.round(region.bbox.x1)));
+    const drawY = Math.max(2, Math.min(h - 6, Math.round(region.bbox.y0)));
+    const origW = Math.max(6, origX1 - origX0);
+    const bboxH = Math.max(6, Math.min(Math.round(region.bbox.y1) - drawY, h - drawY - 2));
 
     const targetFont = computedFonts[idx];
-    const weight = region.isBold === false ? '600' : 'bold';
+    const minFitFont = Math.max(5, Math.min(8, Math.floor(targetFont * 0.65)));
+    const weight = region.isBold === true ? '700' : '400';
     const align = region.align || 'left';
     const lineCount = Math.max(1, region.lineCount || 1);
 
@@ -946,10 +997,11 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
         }
       }
 
-      const maxBoxH = Math.max(baseH, Math.round(targetFont * 1.25 * lineCount));
+      const maxBoxH = Math.max(baseH, Math.round(targetFont * 1.18 * lineCount));
       const { fontSize, lines } = fitTextInBox(measure, displayText, drawW, maxBoxH, {
         preferredFont: targetFont,
-        maxFont: Math.round(targetFont * 1.05)
+        maxFont: targetFont,
+        minFont: minFitFont
       });
 
       ctx.font = `${weight} ${fontSize}px ${fontFamily}`;
@@ -1012,11 +1064,12 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
       }
     }
 
-    const allowedW = Math.max(12, drawX1 - drawX0);
-    const maxBoxH = Math.max(bboxH, Math.round(targetFont * 1.25 * lineCount));
+    const allowedW = Math.max(6, drawX1 - drawX0);
+    const maxBoxH = Math.max(bboxH, Math.round(targetFont * 1.18 * lineCount));
     const { fontSize, lines } = fitTextInBox(measure, displayText, allowedW, maxBoxH, {
       preferredFont: targetFont,
-      maxFont: Math.round(targetFont * 1.05)
+      maxFont: targetFont,
+      minFont: minFitFont
     });
 
     ctx.font = `${weight} ${fontSize}px ${fontFamily}`;

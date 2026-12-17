@@ -225,21 +225,34 @@ export function filterNoiseWords(words) {
 }
 
 /**
- * Compute target Chinese font size matching the detected ink height / word bbox height.
+ * Compute target Chinese font size matching the detected glyph ink/core height and word bbox height.
  *
- * @param {{ inkHeight?: number, medianWordHeight?: number, bboxH?: number }} metrics
+ * @param {{ inkHeight?: number, coreHeight?: number, medianWordHeight?: number, bboxH?: number, text?: string }} metrics
  * @returns {number}
  */
-export function computeMatchedFontSize({ inkHeight = 0, medianWordHeight = 0, bboxH = 0 } = {}) {
-  const target =
-    inkHeight >= 6
-      ? Math.round(inkHeight * 1.08)
-      : Math.round((medianWordHeight || bboxH || 14) * 0.85);
-  const cap = Math.max(
-    12,
-    Math.round(Math.min((bboxH || 20) * 1.15, (medianWordHeight || bboxH || 20) * 1.25))
-  );
-  return Math.max(10, Math.min(cap, target));
+export function computeMatchedFontSize({
+  inkHeight = 0,
+  coreHeight = 0,
+  medianWordHeight = 0,
+  bboxH = 0,
+  text = ''
+} = {}) {
+  let target;
+  if (inkHeight >= 4) {
+    if (coreHeight >= 3 && coreHeight <= inkHeight) {
+      target = Math.round(inkHeight * 0.55 + coreHeight * 0.45);
+    } else {
+      const hasLower = /[a-z]/.test(String(text || ''));
+      target = Math.round(inkHeight * (hasLower ? 0.82 : 0.9));
+    }
+  } else {
+    target = Math.round((medianWordHeight || bboxH || 14) * 0.74);
+  }
+
+  const refCandidates = [bboxH, medianWordHeight].filter((v) => typeof v === 'number' && v > 0);
+  const effectiveRef = refCandidates.length > 0 ? Math.min(...refCandidates) : 14;
+  const cap = Math.max(6, Math.round(effectiveRef * 1.02));
+  return Math.max(5, Math.min(cap, target));
 }
 
 /**
@@ -621,8 +634,8 @@ export function inferRegionAlignments(regions, imgW, opts = {}) {
         gap >= -Math.min(prevH, nextH) * 0.25 &&
         gap <= Math.max(prevH, nextH) * 0.95 &&
         overlap > 0 &&
-        heightRatio >= 0.65 &&
-        heightRatio <= 1.55 &&
+        heightRatio >= 0.78 &&
+        heightRatio <= 1.28 &&
         (!canMerge || canMerge(cur, next))
       ) {
         visited.add(nextIdx);
@@ -837,7 +850,7 @@ export function mergeSameLineRegions(regions, opts = {}) {
         if (
           perpDiff <= Math.min(hA, hB) * 0.45 &&
           gapX >= -4 &&
-          gapX <= Math.max(hA, hB) * 1.8 &&
+          gapX <= Math.max(hA, hB) * 1.35 &&
           gapX < bestGapX &&
           (!canMergeSameLine || canMergeSameLine(cur, cand))
         ) {

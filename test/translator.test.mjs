@@ -287,7 +287,34 @@ describe('Offscreen Text Layout', () => {
     expect(filtered.map((w) => w.text)).toEqual(['Proud', 'to']);
 
     const matched = computeMatchedFontSize({ inkHeight: 20, medianWordHeight: 22, bboxH: 24 });
-    expect(matched).toBe(22);
+    expect(matched).toBe(18);
+    expect(
+      computeMatchedFontSize({
+        inkHeight: 36,
+        coreHeight: 21,
+        medianWordHeight: 42,
+        bboxH: 44,
+        text: 'Enterprise AI solutions'
+      })
+    ).toBe(29);
+    expect(
+      computeMatchedFontSize({
+        inkHeight: 22,
+        coreHeight: 20,
+        medianWordHeight: 26,
+        bboxH: 26,
+        text: 'YOUR FUTURE IS WAITING'
+      })
+    ).toBe(21);
+    expect(
+      computeMatchedFontSize({
+        inkHeight: 7,
+        coreHeight: 5,
+        medianWordHeight: 8,
+        bboxH: 8,
+        text: 'Agents'
+      })
+    ).toBe(6);
 
     const fitted = fitTextInBox(fakeMeasure, '你好世界', 200, 26, {
       preferredFont: 22,
@@ -758,6 +785,31 @@ describe('Offscreen Text Layout', () => {
     expect(aligned[0].align).toBe('left');
     expect(aligned[1].align).toBe('left');
     expect(aligned[2].align).toBe('right');
+  });
+
+  it('does not merge sub-headings with smaller body lines directly below', () => {
+    const merged = mergeParagraphRegions(
+      [
+        {
+          text: 'Finance',
+          confidence: 95,
+          medianWordHeight: 12,
+          bbox: { x0: 40, y0: 200, x1: 100, y1: 212 },
+          eraseRects: [{ x0: 40, y0: 200, x1: 100, y1: 212 }]
+        },
+        {
+          text: '10+ Authoritative Financial Data Sources',
+          confidence: 92,
+          medianWordHeight: 8,
+          bbox: { x0: 40, y0: 216, x1: 190, y1: 224 },
+          eraseRects: [{ x0: 40, y0: 216, x1: 190, y1: 224 }]
+        }
+      ],
+      800
+    );
+    expect(merged.length).toBe(2);
+    expect(merged[0].text).toBe('Finance');
+    expect(merged[1].text).toBe('10+ Authoritative Financial Data Sources');
   });
 });
 
