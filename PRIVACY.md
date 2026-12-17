@@ -1,8 +1,8 @@
-# Privacy Policy — LinkedIn Translator
+# Privacy Policy — LinkTrans (for LinkedIn)
 
 Last updated: December 17, 2026
 
-LinkedIn Translator is built with a local-first architecture. We do not operate a developer analytics server, sell user data, or track your LinkedIn browsing activity.
+LinkTrans is built with a local-first architecture. It is not affiliated with LinkedIn Corporation. We do not operate a developer analytics server, sell user data, or track your LinkedIn browsing activity.
 
 ## Data Handling
 
@@ -15,6 +15,6 @@ LinkedIn Translator is built with a local-first architecture. We do not operate 
 
 ## Contact & Policy URL
 
-- Homepage: https://goodexts.com/linkedin-translator
+- Homepage: https://goodexts.com/linktrans
 - Privacy Policy: https://goodexts.com/privacy
 - Email: wangsen2021@gmail.com

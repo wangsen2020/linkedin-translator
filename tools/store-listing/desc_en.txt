@@ -1,31 +1,31 @@
 Read and write across languages on LinkedIn without leaving your feed or switching tabs.
 
-LinkedIn Translator works quietly inside the LinkedIn interface you already use—turning foreign posts, multi-paragraph updates, comments, job descriptions, Direct Messages, and embedded images into clear bilingual text while helping you reply in fluent English, Japanese, Korean, or Chinese.
+LinkTrans is a dedicated bilingual & image translator for LinkedIn. It works quietly inside the LinkedIn interface you already use—helping users searching for a reliable LinkedIn Translator turn foreign posts, multi-paragraph updates, comments, job descriptions, Direct Messages, and embedded images into clear bilingual text while composing fluent replies in English, Japanese, Korean, or Chinese.
 
 KEY FEATURES
 
-1. Automatic In-Place Feed & Comment Translation
-- Detects non-native LinkedIn posts, repost cards, comments, and job descriptions automatically.
+1. Automatic In-Place Feed & Post Translation
+- Translate LinkedIn posts, repost cards, comments, and job descriptions automatically as you scroll.
 - Displays clean bilingual translations right beneath the original post while preserving paragraph breaks and bullet points.
 - Toggle translations open or collapsed anytime with compact icon controls and localized tooltips.
 
-2. Write in Your Language, Send Fluent Replies
-- Compose posts, comments, or LinkedIn Direct Messages in your native language.
-- Preview the live translation as you type, press Alt+T, or click once to replace your draft with polished target-language text.
-- Switch output languages (English, Japanese, Korean, Chinese, and more) directly inside the composer bar.
+2. Built-In LinkedIn Message & Post Composer Translator
+- Type posts, comments, or LinkedIn Direct Messages in your native language.
+- Preview live translations as you type, press Alt+T, or click once to replace your draft with fluent target-language text.
+- Switch reply languages directly inside the editor bar without copying between tabs.
 
 3. Local Image Text Translation (PP-OCRv4 + Tesseract)
 - Hover over any infographic, slide, or chart on LinkedIn and click the translate-image icon.
 - Extracts text locally in your browser using PP-OCRv4 (with Tesseract fallback), cleans the background, and renders translated text in place.
 - Inspect side-by-side results with scroll-wheel zoom, drag-to-pan, original/translated toggle, copy text, and one-click download.
 
-4. Flexible Privacy-First Engines
+4. Privacy-First Multi-Engine Support
 - Chrome Built-in Local AI (free, on-device LanguageDetector + Translator with Google Translate fallback).
 - Local Ollama (connect to Qwen or other local models on 127.0.0.1:11434 for brand-aware translations).
 - Google Translate or any custom OpenAI-compatible API endpoint.
 
-PRIVACY & PERMISSIONS
-- Zero developer analytics, ads, or account tracking.
-- Preferences and translation cache stay inside Chrome Storage on your device.
-- Image OCR runs locally inside an MV3 offscreen document; text translation only contacts the engine you select.
+PRIVACY & AFFILIATION
+- Zero developer analytics, ads, or account tracking; preferences and translation cache stay inside Chrome Storage on your device.
 - Privacy Policy: https://goodexts.com/privacy
+- Product Page: https://goodexts.com/linktrans
+- LinkTrans is an independent browser extension and is not affiliated with LinkedIn Corporation.
