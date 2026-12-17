@@ -249,7 +249,10 @@
     const cacheEngine =
       engine === 'ollama' ? `ollama:${settings.ollamaModel || 'qwen3:8b-local'}` : engine;
     const cached = await getCachedTranslation(cacheEngine, targetLang, text);
-    if (cached) {
+    if (
+      cached &&
+      !(String(text || '').includes('\n') && !String(cached.translatedText || '').includes('\n'))
+    ) {
       return { ...cached, fromCache: true };
     }
 

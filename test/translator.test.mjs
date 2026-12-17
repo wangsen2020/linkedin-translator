@@ -64,6 +64,43 @@ describe('Cache & Local AI', () => {
     const res = await localAI.translateWithChromeLocal('Hello world', 'zh-CN');
     expect(res).toBeNull();
   });
+
+  it('preserves paragraph and bullet line breaks when Chrome Translator collapses newlines', async () => {
+    const prevTranslator = globalThis.Translator;
+    const prevDetector = globalThis.LanguageDetector;
+    const dict = {
+      'Para 1.': '第一段。\n',
+      'Key benefits:': '主要优势：',
+      '- Item A': '- 项目 A',
+      '- Item B': '- 项目 B'
+    };
+    globalThis.LanguageDetector = {
+      availability: async () => 'available',
+      create: async () => ({
+        detect: async () => [{ detectedLanguage: 'en', confidence: 0.99 }]
+      })
+    };
+    globalThis.Translator = {
+      availability: async () => 'available',
+      create: async () => ({
+        translate: async (s) => dict[s] ?? String(s).replace(/\s+/g, ' ')
+      })
+    };
+    try {
+      const res = await localAI.translateWithChromeLocal(
+        'Para 1.\n\nKey benefits:\n- Item A\n- Item B',
+        'zh-CN'
+      );
+      expect(res).not.toBeNull();
+      expect(res.usedEngine).toBe('chrome-local');
+      expect(res.translatedText).toBe('第一段。\n\n主要优势：\n- 项目 A\n- 项目 B');
+    } finally {
+      if (prevTranslator === undefined) delete globalThis.Translator;
+      else globalThis.Translator = prevTranslator;
+      if (prevDetector === undefined) delete globalThis.LanguageDetector;
+      else globalThis.LanguageDetector = prevDetector;
+    }
+  });
 });
 
 describe('Background Translation Engines', () => {

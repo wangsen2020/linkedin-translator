@@ -32,6 +32,27 @@
     return null;
   }
 
+  async function translatePreservingLines(translator, text) {
+    const raw = String(text ?? '');
+    if (!raw.includes('\n')) {
+      return translator.translate(raw);
+    }
+    const lines = raw.split(/\r?\n/);
+    const out = [];
+    for (const line of lines) {
+      if (!line.trim()) {
+        out.push('');
+        continue;
+      }
+      const match = line.match(/^([ \t]*)(.*)$/);
+      const indent = match ? match[1] : '';
+      const body = match ? match[2] : line;
+      const translatedLine = await translator.translate(body);
+      out.push(`${indent}${String(translatedLine ?? '').trim()}`);
+    }
+    return out.join('\n');
+  }
+
   /**
    * Translate text locally using Chrome's built-in Translator API (Chrome 138+).
    * Returns null if unavailable so caller can seamlessly fall back to cloud engines.
@@ -69,7 +90,7 @@
         sourceLanguage: sourceLang,
         targetLanguage: normalizedTarget
       });
-      const translatedText = await translator.translate(text);
+      const translatedText = await translatePreservingLines(translator, text);
       return {
         translatedText,
         detectedLang: sourceLang,
@@ -83,6 +104,7 @@
   const exported = {
     normalizeBcp47,
     detectLanguageLocal,
+    translatePreservingLines,
     translateWithChromeLocal
   };
 
