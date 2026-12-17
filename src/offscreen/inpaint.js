@@ -150,6 +150,186 @@ function applyDilatedStrokeFill(
   }
 }
 
+function onionPeelHarmonicInpaint(patchData, patchW, patchH, fullMask, innerDilateMask, invalidSeedMask) {
+  const total = patchW * patchH;
+  const curR = new Float32Array(total);
+  const curG = new Float32Array(total);
+  const curB = new Float32Array(total);
+  const remaining = new Uint8Array(fullMask);
+
+  for (let p = 0; p < total; p += 1) {
+    const pIdx = p * 4;
+    curR[p] = patchData[pIdx];
+    curG[p] = patchData[pIdx + 1];
+    curB[p] = patchData[pIdx + 2];
+  }
+
+  const runWavefront = (ignoreInvalid) => {
+    const updatesP = [];
+    const updatesR = [];
+    const updatesG = [];
+    const updatesB = [];
+    let hasRemaining = false;
+
+    for (let y = 0; y < patchH; y += 1) {
+      for (let x = 0; x < patchW; x += 1) {
+        const p = y * patchW + x;
+        if (!remaining[p]) continue;
+        hasRemaining = true;
+
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let sw = 0;
+
+        const y0 = Math.max(0, y - 2);
+        const y1 = Math.min(patchH - 1, y + 2);
+        const x0 = Math.max(0, x - 2);
+        const x1 = Math.min(patchW - 1, x + 2);
+        for (let ny = y0; ny <= y1; ny += 1) {
+          const dy = ny - y;
+          for (let nx = x0; nx <= x1; nx += 1) {
+            const dx = nx - x;
+            if (dx === 0 && dy === 0) continue;
+            const nIdx = ny * patchW + nx;
+            if (remaining[nIdx]) continue;
+            if (!ignoreInvalid && invalidSeedMask && invalidSeedMask[nIdx]) continue;
+            const w = 1 / (dx * dx + dy * dy);
+            sr += curR[nIdx] * w;
+            sg += curG[nIdx] * w;
+            sb += curB[nIdx] * w;
+            sw += w;
+          }
+        }
+
+        if (sw > 0) {
+          updatesP.push(p);
+          updatesR.push(sr / sw);
+          updatesG.push(sg / sw);
+          updatesB.push(sb / sw);
+        }
+      }
+    }
+
+    for (let i = 0; i < updatesP.length; i += 1) {
+      const p = updatesP[i];
+      curR[p] = updatesR[i];
+      curG[p] = updatesG[i];
+      curB[p] = updatesB[i];
+      remaining[p] = 0;
+    }
+
+    return { hasRemaining, filledCount: updatesP.length };
+  };
+
+  for (let iter = 0; iter < 24; iter += 1) {
+    const step1 = runWavefront(false);
+    if (!step1.hasRemaining) break;
+    if (step1.filledCount === 0) {
+      const step2 = runWavefront(true);
+      if (step2.filledCount === 0) break;
+    }
+  }
+
+  // Jacobi harmonic smoothing passes strictly inside fullMask (keeping surrounding photo pixels pinned)
+  const tmpR = new Float32Array(curR);
+  const tmpG = new Float32Array(curG);
+  const tmpB = new Float32Array(curB);
+  const neighbors = [
+    [0, -1],
+    [0, 1],
+    [-1, 0],
+    [1, 0]
+  ];
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    for (let y = 0; y < patchH; y += 1) {
+      for (let x = 0; x < patchW; x += 1) {
+        const p = y * patchW + x;
+        if (!fullMask[p]) continue;
+        let sr = 0;
+        let sg = 0;
+        let sb = 0;
+        let cnt = 0;
+        for (let k = 0; k < 4; k += 1) {
+          const nx = x + neighbors[k][0];
+          const ny = y + neighbors[k][1];
+          if (nx < 0 || nx >= patchW || ny < 0 || ny >= patchH) continue;
+          const nIdx = ny * patchW + nx;
+          sr += curR[nIdx];
+          sg += curG[nIdx];
+          sb += curB[nIdx];
+          cnt += 1;
+        }
+        if (cnt > 0) {
+          tmpR[p] = sr / cnt;
+          tmpG[p] = sg / cnt;
+          tmpB[p] = sb / cnt;
+        }
+      }
+    }
+    curR.set(tmpR);
+    curG.set(tmpG);
+    curB.set(tmpB);
+  }
+
+  for (let p = 0; p < total; p += 1) {
+    if (!fullMask[p]) continue;
+    const pIdx = p * 4;
+    if (innerDilateMask[p]) {
+      patchData[pIdx] = Math.round(curR[p]);
+      patchData[pIdx + 1] = Math.round(curG[p]);
+      patchData[pIdx + 2] = Math.round(curB[p]);
+    } else {
+      patchData[pIdx] = Math.round(curR[p] * 0.78 + patchData[pIdx] * 0.22);
+      patchData[pIdx + 1] = Math.round(curG[p] * 0.78 + patchData[pIdx + 1] * 0.22);
+      patchData[pIdx + 2] = Math.round(curB[p] * 0.78 + patchData[pIdx + 2] * 0.22);
+    }
+  }
+}
+
+function inpaintTexturedStrokes(
+  patchData,
+  patchW,
+  patchH,
+  coreMask,
+  innerX0,
+  innerY0,
+  innerW,
+  innerH,
+  textColorRgb,
+  strokeDilate
+) {
+  const total = patchW * patchH;
+  const patchMask = new Uint8Array(total);
+  for (let ly = 0; ly < innerH; ly += 1) {
+    const gy = innerY0 + ly;
+    if (gy < 0 || gy >= patchH) continue;
+    for (let lx = 0; lx < innerW; lx += 1) {
+      const gx = innerX0 + lx;
+      if (gx < 0 || gx >= patchW) continue;
+      if (coreMask[ly * innerW + lx]) {
+        patchMask[gy * patchW + gx] = 1;
+      }
+    }
+  }
+
+  const fullMask = dilateMask(patchMask, patchW, patchH, strokeDilate);
+  const innerDilateMask = dilateMask(patchMask, patchW, patchH, Math.max(1, strokeDilate - 1));
+  const invalidSeedMask = new Uint8Array(total);
+  const [tr, tg, tb] = textColorRgb;
+
+  for (let p = 0; p < total; p += 1) {
+    if (fullMask[p]) continue;
+    const pIdx = p * 4;
+    if (colorDist(patchData[pIdx], patchData[pIdx + 1], patchData[pIdx + 2], tr, tg, tb) <= 55) {
+      invalidSeedMask[p] = 1;
+    }
+  }
+
+  onionPeelHarmonicInpaint(patchData, patchW, patchH, fullMask, innerDilateMask, invalidSeedMask);
+}
+
 /**
  * Reconstruct background under text strokes using per-column top/bottom non-text border interpolation
  * and a feathered Chebyshev stroke mask (inspired by Photoshop Clone Stamp / Spot Healing).
@@ -181,6 +361,7 @@ export function inpaintPatch(patchData, patchW, patchH, innerRect, bgModeRgb, op
   const topEnd = y0 - 1;
   const botStart = y1;
   const botEnd = Math.min(patchH - 1, y1 + 3);
+  let missingCols = 0;
 
   for (let lx = 0; lx < w; lx += 1) {
     const gx = x0 + lx;
@@ -193,10 +374,38 @@ export function inpaintPatch(patchData, patchW, patchH, innerRect, bgModeRgb, op
         ? sampleRowBorderColumn(patchData, patchW, gx, botStart, botEnd, modeRgb, outlierThreshold)
         : null;
 
+    if (!top && !bot) missingCols += 1;
     if (!top && bot) top = [...bot];
     if (!bot && top) bot = [...top];
     topRaw[lx] = top;
     botRaw[lx] = bot;
+  }
+
+  const missingRatio = missingCols / w;
+  if (
+    Array.isArray(opts.textColorRgb) &&
+    opts.textColorRgb.length >= 3 &&
+    (opts.isTexturedBg === true || missingRatio > 0.35)
+  ) {
+    const textTolerance = opts.textTolerance ?? 78;
+    const [tr, tg, tb] = opts.textColorRgb;
+    const coreMask = new Uint8Array(w * h);
+    let hasStroke = false;
+    for (let ly = 0; ly < h; ly += 1) {
+      const gy = y0 + ly;
+      for (let lx = 0; lx < w; lx += 1) {
+        const pIdx = (gy * patchW + (x0 + lx)) * 4;
+        if (colorDist(patchData[pIdx], patchData[pIdx + 1], patchData[pIdx + 2], tr, tg, tb) <= textTolerance) {
+          coreMask[ly * w + lx] = 1;
+          hasStroke = true;
+        }
+      }
+    }
+    if (hasStroke) {
+      const strokeDilate = opts.dilateRadius ?? (h >= 28 ? 3 : 2);
+      inpaintTexturedStrokes(patchData, patchW, patchH, coreMask, x0, y0, w, h, opts.textColorRgb, strokeDilate);
+      return patchData;
+    }
   }
 
   const topCol = smoothColumns3(fillMissingColumns(topRaw, modeRgb));
@@ -297,14 +506,49 @@ export function inpaintOrientedPatch(
 
   const topRaw = new Array(uLen);
   const botRaw = new Array(uLen);
+  let missingCols = 0;
   for (let iu = 0; iu < uLen; iu += 1) {
     const u = -wHalf + iu;
     let top = sampleRotatedStrip(u, -hHalf - 4, -hHalf - 1);
     let bot = sampleRotatedStrip(u, hHalf + 1, hHalf + 4);
+    if (!top && !bot) missingCols += 1;
     if (!top && bot) top = [...bot];
     if (!bot && top) bot = [...top];
     topRaw[iu] = top;
     botRaw[iu] = bot;
+  }
+
+  const missingRatio = missingCols / uLen;
+  if (
+    Array.isArray(opts.textColorRgb) &&
+    opts.textColorRgb.length >= 3 &&
+    (opts.isTexturedBg === true || missingRatio > 0.35)
+  ) {
+    const textTolerance = opts.textTolerance ?? 78;
+    const [tr, tg, tb] = opts.textColorRgb;
+    const coreMask = new Uint8Array(patchW * patchH);
+    let hasStroke = false;
+    for (let py = 0; py < patchH; py += 1) {
+      const dy = patchOriginY + py - cy;
+      for (let px = 0; px < patchW; px += 1) {
+        const dx = patchOriginX + px - cx;
+        const u = dx * cosA + dy * sinA;
+        const v = -dx * sinA + dy * cosA;
+        if (Math.abs(u) <= wHalf && Math.abs(v) <= hHalf) {
+          const mIdx = py * patchW + px;
+          const pIdx = mIdx * 4;
+          if (colorDist(patchData[pIdx], patchData[pIdx + 1], patchData[pIdx + 2], tr, tg, tb) <= textTolerance) {
+            coreMask[mIdx] = 1;
+            hasStroke = true;
+          }
+        }
+      }
+    }
+    if (hasStroke) {
+      const strokeDilate = opts.dilateRadius ?? (h >= 28 ? 3 : 2);
+      inpaintTexturedStrokes(patchData, patchW, patchH, coreMask, 0, 0, patchW, patchH, opts.textColorRgb, strokeDilate);
+      return patchData;
+    }
   }
 
   const topCol = smoothColumns3(fillMissingColumns(topRaw, modeRgb));

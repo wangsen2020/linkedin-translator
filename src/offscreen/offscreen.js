@@ -510,7 +510,7 @@ function parseRgbString(colorStr) {
   return [17, 17, 17];
 }
 
-function eraseWithCloneInpaint(ctx, rect, pad, imgW, imgH, bgModeRgb) {
+function eraseWithCloneInpaint(ctx, rect, pad, imgW, imgH, bgModeRgb, opts = {}) {
   const ob = rect.orientedBox;
   if (ob && Math.abs(ob.angle || 0) >= 0.014) {
     const cosA = Math.abs(Math.cos(ob.angle));
@@ -527,7 +527,7 @@ function eraseWithCloneInpaint(ctx, rect, pad, imgW, imgH, bgModeRgb) {
     const ph = Math.max(1, py1 - py0);
 
     const imgData = ctx.getImageData(px0, py0, pw, ph);
-    inpaintOrientedPatch(imgData.data, pw, ph, px0, py0, ob, pad, bgModeRgb);
+    inpaintOrientedPatch(imgData.data, pw, ph, px0, py0, ob, pad, bgModeRgb, opts);
     ctx.putImageData(imgData, px0, py0);
     return;
   }
@@ -551,7 +551,8 @@ function eraseWithCloneInpaint(ctx, rect, pad, imgW, imgH, bgModeRgb) {
     imgData.width,
     imgData.height,
     { x0: ix0 - px0, y0: iy0 - py0, x1: ix1 - px0, y1: iy1 - py0 },
-    bgModeRgb
+    bgModeRgb,
+    opts
   );
   ctx.putImageData(imgData, px0, py0);
 }
@@ -1027,17 +1028,24 @@ function buildInpaintedBackground(srcCanvas, regions) {
     region.safeX0 = safeX0;
     region.safeX1 = safeX1;
 
+    const textColorRgb = parseRgbString(region.textColor);
     const pad = Math.min(6, Math.max(3, Math.round((region.medianWordHeight || 14) * 0.22)));
     const eraseOps = region.eraseRects.map((rect) => {
       const rectBg = sampleDominantBorderColor(ctx, rect, w, h);
-      return { rect, pad, rectBg };
+      return {
+        rect,
+        pad,
+        rectBg,
+        textColorRgb,
+        isTexturedBg: Boolean(region.isTexturedBg || rectBg.isTextured)
+      };
     });
     return eraseOps;
   });
 
   prepared.forEach((eraseOps) => {
-    eraseOps.forEach(({ rect, pad, rectBg }) => {
-      eraseWithCloneInpaint(ctx, rect, pad, w, h, rectBg.rgb);
+    eraseOps.forEach(({ rect, pad, rectBg, textColorRgb, isTexturedBg }) => {
+      eraseWithCloneInpaint(ctx, rect, pad, w, h, rectBg.rgb, { textColorRgb, isTexturedBg });
     });
   });
 
@@ -1135,7 +1143,8 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
     const [br, bg, bb] = Array.isArray(region.bgColor) ? region.bgColor : [255, 255, 255];
     const fgLum = 0.299 * tr + 0.587 * tg + 0.114 * tb;
     const contrast = Math.hypot(tr - br, tg - bg, tb - bb);
-    const needsStroke = Boolean(region.isTexturedBg) || contrast < 95;
+    const needsShadow = Boolean(region.isTexturedBg) && contrast >= 75;
+    const needsOutline = contrast < 75;
 
     ctx.fillStyle = region.textColor || '#111111';
     ctx.textAlign = align;
@@ -1183,14 +1192,18 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
       ctx.beginPath();
       ctx.rect(localX0 - 2, -clipH / 2, drawW + 4, clipH);
       ctx.clip();
-      if (needsStroke) {
+      if (needsShadow) {
+        ctx.shadowColor = fgLum > 140 ? 'rgba(0,0,0,0.45)' : 'rgba(255,255,255,0.65)';
+        ctx.shadowBlur = Math.max(3, Math.round(fontSize * 0.16));
+        ctx.shadowOffsetY = 1;
+      } else if (needsOutline) {
         ctx.strokeStyle = fgLum > 140 ? 'rgba(0,0,0,0.78)' : 'rgba(255,255,255,0.88)';
         ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.1));
         ctx.lineJoin = 'round';
       }
       lines.forEach((lineText, lineIdx) => {
         const yOff = (lineIdx - (lines.length - 1) / 2) * lineHeight;
-        if (needsStroke) ctx.strokeText(lineText, anchorLocalX, yOff);
+        if (needsOutline) ctx.strokeText(lineText, anchorLocalX, yOff);
         ctx.fillText(lineText, anchorLocalX, yOff);
       });
       ctx.restore();
@@ -1247,14 +1260,18 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
     ctx.beginPath();
     ctx.rect(drawX0 - 2, drawY - 2, allowedW + 4, clipH);
     ctx.clip();
-    if (needsStroke) {
+    if (needsShadow) {
+      ctx.shadowColor = fgLum > 140 ? 'rgba(0,0,0,0.45)' : 'rgba(255,255,255,0.65)';
+      ctx.shadowBlur = Math.max(3, Math.round(fontSize * 0.16));
+      ctx.shadowOffsetY = 1;
+    } else if (needsOutline) {
       ctx.strokeStyle = fgLum > 140 ? 'rgba(0,0,0,0.78)' : 'rgba(255,255,255,0.88)';
       ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.1));
       ctx.lineJoin = 'round';
     }
     lines.forEach((lineText, lineIdx) => {
       const ly = startY + lineIdx * lineHeight;
-      if (needsStroke) ctx.strokeText(lineText, anchorX, ly);
+      if (needsOutline) ctx.strokeText(lineText, anchorX, ly);
       ctx.fillText(lineText, anchorX, ly);
     });
     ctx.restore();

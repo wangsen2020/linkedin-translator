@@ -663,6 +663,60 @@ describe('Offscreen Text Layout', () => {
         expect(axisData[idx + 2]).toBeGreaterThanOrEqual(250);
       }
     }
+
+    // 3) Multi-color orange-to-blue photo gradient (36x20) with white text strokes inside innerRect (4..32, 4..16)
+    const pw = 36;
+    const ph = 20;
+    const photoData = new Uint8ClampedArray(pw * ph * 4);
+    for (let y = 0; y < ph; y += 1) {
+      for (let x = 0; x < pw; x += 1) {
+        const idx = (y * pw + x) * 4;
+        const isOrangeSide = x < pw / 2;
+        photoData[idx] = isOrangeSide ? 220 : 20;
+        photoData[idx + 1] = isOrangeSide ? 110 : 120;
+        photoData[idx + 2] = isOrangeSide ? 50 : 175;
+        photoData[idx + 3] = 255;
+      }
+    }
+    // Paint white strokes across both halves
+    for (let y = 8; y <= 11; y += 1) {
+      for (let x = 7; x <= 12; x += 1) {
+        const idx = (y * pw + x) * 4;
+        photoData[idx] = 255;
+        photoData[idx + 1] = 255;
+        photoData[idx + 2] = 255;
+      }
+      for (let x = 23; x <= 28; x += 1) {
+        const idx = (y * pw + x) * 4;
+        photoData[idx] = 255;
+        photoData[idx + 1] = 255;
+        photoData[idx + 2] = 255;
+      }
+    }
+
+    inpaintPatch(
+      photoData,
+      pw,
+      ph,
+      { x0: 4, y0: 4, x1: 32, y1: 16 },
+      [20, 120, 175],
+      { isTexturedBg: true, textColorRgb: [255, 255, 255] }
+    );
+
+    // Orange half strokes healed with orange glow (no teal block contamination)
+    for (let y = 8; y <= 11; y += 1) {
+      for (let x = 7; x <= 12; x += 1) {
+        const idx = (y * pw + x) * 4;
+        expect(photoData[idx]).toBeGreaterThanOrEqual(195);
+        expect(photoData[idx + 2]).toBeLessThanOrEqual(75);
+      }
+      // Blue half strokes healed with blue background
+      for (let x = 23; x <= 28; x += 1) {
+        const idx = (y * pw + x) * 4;
+        expect(photoData[idx]).toBeLessThanOrEqual(45);
+        expect(photoData[idx + 2]).toBeGreaterThanOrEqual(155);
+      }
+    }
   });
 
   it('detects subtle head-to-tail tilt angles, guards divider lines, skips corner logos, and runs oriented inpaint', () => {
