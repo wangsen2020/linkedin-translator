@@ -535,7 +535,7 @@ function hasAdjacentLogoGraphic(ctx, region, bgRgb, imgW, imgH, allRegions) {
     const sh = box.y1 - box.y0;
     if (sw < 10 || sh < 8) return false;
 
-    const overlapsOther = (allRegions || []).some(
+    const others = (allRegions || []).filter(
       (other) =>
         other &&
         other !== region &&
@@ -543,26 +543,36 @@ function hasAdjacentLogoGraphic(ctx, region, bgRgb, imgW, imgH, allRegions) {
         Math.min(box.x1, other.bbox.x1) > Math.max(box.x0, other.bbox.x0) &&
         Math.min(box.y1, other.bbox.y1) > Math.max(box.y0, other.bbox.y0)
     );
-    if (overlapsOther) return false;
 
     const data = ctx.getImageData(box.x0, box.y0, sw, sh).data;
     const total = sw * sh;
     let chromatic = 0;
     let strongInk = 0;
-    for (let i = 0; i < total; i += 2) {
-      const idx = i * 4;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const bVal = data[idx + 2];
-      const dist = Math.hypot(r - br, g - bg, bVal - bb);
-      if (dist >= 42 && Math.max(r, g, bVal) - Math.min(r, g, bVal) >= 40) {
-        chromatic += 2;
-      }
-      if (dist >= 55) {
-        strongInk += 2;
+    let activePixels = 0;
+    for (let ly = 0; ly < sh; ly += 2) {
+      const gy = box.y0 + ly;
+      for (let lx = 0; lx < sw; lx += 2) {
+        const gx = box.x0 + lx;
+        const inOther = others.some(
+          (o) => gx >= o.bbox.x0 - 1 && gx <= o.bbox.x1 + 1 && gy >= o.bbox.y0 - 1 && gy <= o.bbox.y1 + 1
+        );
+        if (inOther) continue;
+        activePixels += 1;
+        const idx = (ly * sw + lx) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const bVal = data[idx + 2];
+        const dist = Math.hypot(r - br, g - bg, bVal - bb);
+        if (dist >= 42 && Math.max(r, g, bVal) - Math.min(r, g, bVal) >= 40) {
+          chromatic += 1;
+        }
+        if (dist >= 55) {
+          strongInk += 1;
+        }
       }
     }
-    return chromatic / total >= 0.04 || strongInk / total >= 0.14;
+    if (activePixels < Math.max(12, total * 0.04)) return false;
+    return chromatic / activePixels >= 0.05 || strongInk / activePixels >= 0.14;
   });
 }
 
