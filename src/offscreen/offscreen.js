@@ -603,11 +603,18 @@ function hasDividerBetweenLines(ctx, lineA, lineB, imgW, imgH) {
   const midCx = (ox0 + ox1) / 2;
   const cyA = lineA.orientedBox?.cy ?? (lineA.bbox.y0 + lineA.bbox.y1) / 2;
   const cyB = lineB.orientedBox?.cy ?? (lineB.bbox.y0 + lineB.bbox.y1) / 2;
-  const midCy = (cyA + cyB) / 2;
-
   const hA = lineA.orientedBox?.h || Math.max(8, lineA.bbox.y1 - lineA.bbox.y0);
   const hB = lineB.orientedBox?.h || Math.max(8, lineB.bbox.y1 - lineB.bbox.y0);
-  const vHalf = Math.max(4, Math.round(Math.max(hA, hB) * 0.65));
+
+  const perpCenterDist =
+    Math.abs(avgA) >= 0.014
+      ? -((lineB.orientedBox?.cx ?? midCx) - (lineA.orientedBox?.cx ?? midCx)) * sinA + (cyB - cyA) * cosA
+      : cyB - cyA;
+  const gapPx = perpCenterDist - (hA + hB) / 2;
+  if (gapPx < 4) return false;
+
+  const midCy = (cyA + cyB) / 2;
+  const vHalf = Math.max(1, Math.floor((gapPx - 2) / 2));
 
   const stripX0 = Math.max(0, Math.floor(ox0 - 4));
   const stripY0 = Math.max(0, Math.floor(midCy - vHalf - Math.abs(sinA) * (spanW / 2) - 4));
@@ -780,7 +787,10 @@ async function composeTranslatedImage(cleanedDataUrl, regions) {
 
   const fontFamily = '"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif';
   const regionList = regions || [];
-  inferRegionAlignments(regionList, w);
+  const missingAlign = regionList.filter((r) => r && !r.align);
+  if (missingAlign.length > 0) {
+    inferRegionAlignments(missingAlign, w);
+  }
 
   const computedFonts = regionList.map((region) => {
     if (!region || !region.bbox) return 14;

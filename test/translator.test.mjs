@@ -596,6 +596,27 @@ describe('Offscreen Text Layout', () => {
       }
     }
   });
+
+  it('aligns full-width left-margin memo body lines to left while keeping short centered headings centered', () => {
+    const regions = inferRegionAlignments(
+      [
+        // Centered heading ("CHRISTMAS CARDS")
+        { bbox: { x0: 270, y0: 90, x1: 530, y1: 118 } },
+        // Full-width single-line body paragraph whose midpoint is near imgW/2 (cx = 400)
+        { bbox: { x0: 30, y0: 150, x1: 770, y1: 175 } },
+        // Full-width body line 2 slightly separated
+        { bbox: { x0: 30, y0: 230, x1: 760, y1: 255 } },
+        // Right-aligned signature ("David Ogilvy")
+        { bbox: { x0: 560, y0: 680, x1: 750, y1: 705 } }
+      ],
+      800
+    );
+
+    expect(regions[0].align).toBe('center');
+    expect(regions[1].align).toBe('left');
+    expect(regions[2].align).toBe('left');
+    expect(regions[3].align).toBe('right');
+  });
 });
 
 describe('LinkedIn DOM Injection & Popup CSS Rules', () => {

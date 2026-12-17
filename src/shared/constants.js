@@ -1,5 +1,5 @@
 (function (root) {
-  const APP_VERSION = '0.10.3';
+  const APP_VERSION = '0.10.4';
 
   const DEFAULT_SETTINGS = {
     enabled: true,

@@ -602,12 +602,15 @@ export function inferRegionAlignments(regions, imgW, opts = {}) {
     } else {
       const idx = group[0];
       const b = list[idx].bbox;
+      const boxW = Math.max(1, b.x1 - b.x0);
       const cx = (b.x0 + b.x1) / 2;
       const leftMargin = b.x0;
       const rightMargin = safeW - b.x1;
 
       let align = 'center';
-      if (Math.abs(cx - safeW / 2) <= safeW * 0.08) {
+      if (boxW > safeW * 0.68 && leftMargin <= safeW * 0.18) {
+        align = 'left';
+      } else if (Math.abs(cx - safeW / 2) <= safeW * 0.08) {
         align = 'center';
       } else if (rightMargin <= safeW * 0.14 && leftMargin >= safeW * 0.55) {
         align = 'right';
