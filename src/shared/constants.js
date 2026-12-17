@@ -1,13 +1,15 @@
 (function (root) {
-  const APP_VERSION = '0.10.10';
+  const APP_VERSION = '0.11.0';
 
   const DEFAULT_SETTINGS = {
     enabled: true,
     targetLang: 'zh-CN',
     inputTargetLang: 'en',
-    engine: 'auto', // 'auto' (Chrome Local -> Google) | 'google' | 'openai'
+    engine: 'auto', // 'auto' | 'ollama' | 'google' | 'openai'
     autoTranslateFeed: true,
     autoTranslateChat: true,
+    ollamaBaseUrl: 'http://127.0.0.1:11434',
+    ollamaModel: 'qwen3:8b-local',
     openaiBaseUrl: 'https://api.openai.com/v1',
     openaiApiKey: '',
     openaiModel: 'gpt-4o-mini'

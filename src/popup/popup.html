@@ -34,6 +34,7 @@
         <label class="lt-label" for="engineSelect">翻译引擎</label>
         <select class="lt-control" id="engineSelect">
           <option value="auto">自动 (Chrome 本地优先 → Google)</option>
+          <option value="ollama">Ollama 本地大模型 (Qwen)</option>
           <option value="google">Google 翻译 (免密钥)</option>
           <option value="openai">AI 大模型 (OpenAI 兼容)</option>
         </select>
@@ -63,6 +64,19 @@
           <label class="lt-label" for="openaiModel">模型名称</label>
           <input class="lt-control" id="openaiModel" type="text" placeholder="gpt-4o-mini" />
         </div>
+      </div>
+
+      <div class="lt-openai-box" id="ollamaBox" hidden>
+        <div class="lt-row">
+          <label class="lt-label" for="ollamaBaseUrl">服务地址</label>
+          <input class="lt-control" id="ollamaBaseUrl" type="text" placeholder="http://127.0.0.1:11434" />
+        </div>
+        <div class="lt-row">
+          <label class="lt-label" for="ollamaModel">本地模型</label>
+          <select class="lt-control lt-control-inline" id="ollamaModel"></select>
+          <button type="button" class="lt-btn" id="refreshOllamaBtn">刷新</button>
+        </div>
+        <div class="lt-ollama-hint" id="ollamaStatus">将自动读取本机已安装的 Ollama 模型</div>
       </div>
 
       <div class="lt-footer">

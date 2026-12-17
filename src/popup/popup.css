@@ -98,6 +98,19 @@ body {
   border-color: #0a66c2;
 }
 
+.lt-control-inline {
+  margin-right: 10px;
+}
+
+.lt-ollama-hint {
+  font-size: 11px;
+  line-height: 16px;
+  color: #6b7280;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .lt-checks-row {
   justify-content: flex-start;
   height: 30px;

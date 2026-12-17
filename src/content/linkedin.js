@@ -148,7 +148,9 @@
 
   async function translateTextPipeline(text, targetLang, settings = currentSettings) {
     const engine = settings.engine || 'auto';
-    const cached = await getCachedTranslation(engine, targetLang, text);
+    const cacheEngine =
+      engine === 'ollama' ? `ollama:${settings.ollamaModel || 'qwen3:8b-local'}` : engine;
+    const cached = await getCachedTranslation(cacheEngine, targetLang, text);
     if (cached) {
       return { ...cached, fromCache: true };
     }
@@ -167,7 +169,7 @@
       }
 
       if (!result) {
-        const remoteEngine = engine === 'openai' ? 'openai' : 'google';
+        const remoteEngine = engine === 'openai' ? 'openai' : engine === 'ollama' ? 'ollama' : 'google';
         result = await requestBackgroundTranslation(text, targetLang, remoteEngine, settings);
       }
 
@@ -178,13 +180,14 @@
         return { ...result, skipped: true };
       }
 
-      await setCachedTranslation(engine, targetLang, text, result);
+      await setCachedTranslation(cacheEngine, targetLang, text, result);
       return { ...result, fromCache: false };
     });
   }
 
   function formatEngineLabel(usedEngine) {
     if (usedEngine === 'chrome-local') return 'Chrome 本地';
+    if (usedEngine === 'ollama') return 'Ollama Qwen';
     if (usedEngine === 'openai') return 'AI 翻译';
     return 'Google';
   }
@@ -678,10 +681,9 @@
     header.className = 'lt-img-compare-header';
     const titleSpan = document.createElement('span');
     titleSpan.className = 'lt-img-compare-title';
-    titleSpan.textContent =
-      data.ocrEngine === 'paddleocr-v4'
-        ? '译图对照（PP-OCRv4 · 已合成）'
-        : '译图对照（Tesseract · 已合成）';
+    const ocrTag = data.ocrEngine === 'paddleocr-v4' ? 'PP-OCRv4' : 'Tesseract';
+    const trTag = data.translationEngine === 'ollama' ? 'Ollama' : '已合成';
+    titleSpan.textContent = `译图对照（${ocrTag} · ${trTag}）`;
 
     const actions = document.createElement('div');
     actions.className = 'lt-img-compare-actions';

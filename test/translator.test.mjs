@@ -10,6 +10,9 @@ const localAI = require('../src/shared/local-ai.js');
 import {
   translateWithGoogle,
   translateWithOpenAI,
+  translateWithOllama,
+  translateRegionsWithOllama,
+  listOllamaModels,
   translateImageWithVision,
   translateImageLocalOCR,
   clearImageTranslationCache
@@ -191,6 +194,130 @@ describe('Background Translation Engines', () => {
     expect(cachedRes.fromCache).toBe(true);
     expect(cachedRes.composedDataUrl).toBe('data:image/jpeg;base64,BBB');
     expect(sendMessageMock).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+
+  it('lists Ollama models prioritizing general Qwen, translates with think:false, and handles structured JSON batches + fallback', async () => {
+    // 1) listOllamaModels sorting
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          models: [
+            { name: 'llama3.2:latest' },
+            { name: 'qwen3:8b-xfollower-v3' },
+            { name: 'qwen3:4b-local' },
+            { name: 'qwen3:8b-local' }
+          ]
+        })
+      })
+    );
+    const models = await listOllamaModels('http://127.0.0.1:11434');
+    expect(models).toEqual(['qwen3:8b-local', 'qwen3:4b-local', 'qwen3:8b-xfollower-v3', 'llama3.2:latest']);
+
+    // 2) translateWithOllama disables thinking and strips stray <think> tags
+    const chatMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        message: { content: '<think>reasoning</think>\n在 Bel 的每一天：招募有使命感企业的人才。' }
+      })
+    });
+    vi.stubGlobal('fetch', chatMock);
+    const textRes = await translateWithOllama('Mon quotidien chez Bel', 'zh-CN', {
+      ollamaBaseUrl: 'http://127.0.0.1:11434',
+      ollamaModel: 'qwen3:8b-local'
+    });
+    expect(textRes.usedEngine).toBe('ollama');
+    expect(textRes.translatedText).toBe('在 Bel 的每一天：招募有使命感企业的人才。');
+    const reqBody = JSON.parse(chatMock.mock.calls[0][1].body);
+    expect(reqBody.think).toBe(false);
+    expect(reqBody.stream).toBe(false);
+
+    // 3) translateRegionsWithOllama JSON mode + fallback on mismatched array length
+    const batchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          message: { content: JSON.stringify({ translations: ['以善为本', '以乐为源'] }) }
+        })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          message: { content: JSON.stringify({ translations: ['只返回了一项'] }) }
+        })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ message: { content: '第一项译文' } })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ message: { content: '第二项译文' } })
+      });
+    vi.stubGlobal('fetch', batchMock);
+
+    const exactBatch = await translateRegionsWithOllama(['GUIDED BY GOOD', 'POWERED BY JOY'], 'zh-CN', {
+      ollamaModel: 'qwen3:8b-local'
+    });
+    expect(exactBatch).toEqual(['以善为本', '以乐为源']);
+    expect(JSON.parse(batchMock.mock.calls[0][1].body).format).toBe('json');
+
+    const fallbackBatch = await translateRegionsWithOllama(['Item 1', 'Item 2'], 'zh-CN', {
+      ollamaModel: 'qwen3:8b-local'
+    });
+    expect(fallbackBatch).toEqual(['第一项译文', '第二项译文']);
+
+    // 4) translateImageLocalOCR routes to Ollama when engine === 'ollama'
+    const imgOcrFetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        headers: { get: () => 'image/jpeg' },
+        arrayBuffer: async () => new Uint8Array([255, 216, 255]).buffer
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          message: { content: JSON.stringify({ translations: ['以善为指引', '加入 Bel'] }) }
+        })
+      });
+    vi.stubGlobal('fetch', imgOcrFetchMock);
+    const sendMsgMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        ocrEngine: 'paddleocr-v4',
+        imageWidth: 800,
+        imageHeight: 600,
+        cleanedDataUrl: 'data:image/jpeg;base64,AAA',
+        regions: [
+          { text: 'GUIDED BY GOOD', bbox: { x0: 40, y0: 40, x1: 220, y1: 64 } },
+          { text: 'Join Bel', bbox: { x0: 40, y0: 100, x1: 180, y1: 124 } }
+        ]
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        composedDataUrl: 'data:image/jpeg;base64,OLLAMA_IMG'
+      });
+    vi.stubGlobal('chrome', {
+      runtime: {
+        getURL: (p) => `chrome-extension://test/${p}`,
+        getContexts: vi.fn().mockResolvedValue([{ documentUrl: 'chrome-extension://test/src/offscreen/offscreen.html' }]),
+        sendMessage: sendMsgMock
+      },
+      offscreen: { createDocument: vi.fn() }
+    });
+
+    const imgRes = await translateImageLocalOCR('https://media.licdn.com/dms/image/v2/bel.jpg', 'zh-CN', {
+      engine: 'ollama',
+      ollamaBaseUrl: 'http://127.0.0.1:11434',
+      ollamaModel: 'qwen3:8b-local'
+    });
+    expect(imgRes.translationEngine).toBe('ollama');
+    expect(imgRes.regions.map((r) => r.translatedText)).toEqual(['以善为指引', '加入 Bel']);
     vi.unstubAllGlobals();
   });
 });
