@@ -1,0 +1,255 @@
+{
+  "extName": {
+    "message": "링크드인 번역기 — LinkedIn 게시물·메시지·이미지 자동 번역"
+  },
+  "extDesc": {
+    "message": "링크드인 게시물, 메시지, 피드 이미지 텍스트를 페이지 안에서 자동 번역합니다. 모국어로 입력하며 실시간 번역 전송을 지원합니다."
+  },
+  "popupTitle": {
+    "message": "LinkedIn 번역기"
+  },
+  "popupEnabled": {
+    "message": "사용"
+  },
+  "popupReadLang": {
+    "message": "읽기 언어"
+  },
+  "popupInputLang": {
+    "message": "입력 언어"
+  },
+  "popupEngine": {
+    "message": "번역 엔진"
+  },
+  "engineAuto": {
+    "message": "자동 (Chrome → Google)"
+  },
+  "engineOllama": {
+    "message": "Ollama 로컬 (Qwen)"
+  },
+  "engineGoogle": {
+    "message": "Google 번역"
+  },
+  "engineOpenAI": {
+    "message": "OpenAI 호환 AI"
+  },
+  "popupAutoChat": {
+    "message": "메시지 자동"
+  },
+  "popupAutoFeed": {
+    "message": "피드 자동"
+  },
+  "popupApiUrl": {
+    "message": "API 주소"
+  },
+  "popupApiKey": {
+    "message": "API 키"
+  },
+  "popupModel": {
+    "message": "모델명"
+  },
+  "popupOllamaUrl": {
+    "message": "서버 주소"
+  },
+  "popupOllamaModel": {
+    "message": "로컬 모델"
+  },
+  "popupRefreshTip": {
+    "message": "로컬 Ollama 모델 새로고침"
+  },
+  "popupOllamaHint": {
+    "message": "설치된 로컬 Ollama 모델을 불러옵니다"
+  },
+  "popupStatusIdle": {
+    "message": "자동 저장 · 입력창 Alt+T 번역"
+  },
+  "popupSaved": {
+    "message": "저장됨"
+  },
+  "popupCacheCleared": {
+    "message": "캐시가 삭제되었습니다"
+  },
+  "popupClearCacheTip": {
+    "message": "번역 캐시 지우기"
+  },
+  "popupOllamaScanning": {
+    "message": "로컬 Ollama 모델 확인 중..."
+  },
+  "popupOllamaNonExt": {
+    "message": "확장 환경이 아니어서 기본 설정 유지"
+  },
+  "popupOllamaEmpty": {
+    "message": "Ollama에 연결되었으나 모델이 없습니다"
+  },
+  "popupOllamaFound": {
+    "message": "로컬 모델 $COUNT$개 감지됨",
+    "placeholders": {
+      "count": { "content": "$1" }
+    }
+  },
+  "popupOllamaError": {
+    "message": "Ollama 연결 안 됨 ($REASON$)",
+    "placeholders": {
+      "reason": { "content": "$1" }
+    }
+  },
+  "popupOllamaFallbackReason": {
+    "message": "서비스 실행을 확인하세요"
+  },
+  "popupOllamaConnectFail": {
+    "message": "연결 실패"
+  },
+  "engineLabelChrome": {
+    "message": "Chrome 로컬"
+  },
+  "engineLabelOllama": {
+    "message": "Ollama Qwen"
+  },
+  "engineLabelOpenAI": {
+    "message": "AI 번역"
+  },
+  "engineLabelGoogle": {
+    "message": "Google"
+  },
+  "metaCached": {
+    "message": "캐시됨"
+  },
+  "retryLater": {
+    "message": "잠시 후 다시 시도하세요"
+  },
+  "translateFailed": {
+    "message": "번역 실패: $ERR$",
+    "placeholders": {
+      "err": { "content": "$1" }
+    }
+  },
+  "tipTranslatePost": {
+    "message": "게시물 번역"
+  },
+  "tipHideTranslation": {
+    "message": "번역 숨기기"
+  },
+  "tipShowTranslation": {
+    "message": "번역 보기"
+  },
+  "tipTranslating": {
+    "message": "번역 중..."
+  },
+  "tipRetryTranslate": {
+    "message": "다시 번역"
+  },
+  "composerIdle": {
+    "message": "감지: 입력 대기"
+  },
+  "composerDetectedArrow": {
+    "message": "$LANG$ →",
+    "placeholders": {
+      "lang": { "content": "$1" }
+    }
+  },
+  "composerLangTip": {
+    "message": "입력 번역 대상 언어 선택"
+  },
+  "composerBtnTip": {
+    "message": "단축키 Alt+T로 번역문 교체"
+  },
+  "composerAppliedTip": {
+    "message": "교체됨"
+  },
+  "composerLivePreview": {
+    "message": "실시간 번역 미리보기"
+  },
+  "composerPreviewMeta": {
+    "message": "미리보기 · $ENGINE$",
+    "placeholders": {
+      "engine": { "content": "$1" }
+    }
+  },
+  "composerApplyTip": {
+    "message": "번역문만 적용"
+  },
+  "composerBilingualTip": {
+    "message": "원문+번역문 함께 적용"
+  },
+  "langJa": {
+    "message": "일본어"
+  },
+  "langKo": {
+    "message": "한국어"
+  },
+  "langZh": {
+    "message": "중국어"
+  },
+  "langEn": {
+    "message": "영어"
+  },
+  "langOther": {
+    "message": "기타"
+  },
+  "chatClickTip": {
+    "message": "클릭하여 메시지 번역"
+  },
+  "imgBtnTip": {
+    "message": "이미지 속 텍스트 번역"
+  },
+  "imgScanningTip": {
+    "message": "이미지 인식 중..."
+  },
+  "imgCompareTitle": {
+    "message": "이미지 번역 ($OCR$ · $TR$)",
+    "placeholders": {
+      "ocr": { "content": "$1" },
+      "tr": { "content": "$2" }
+    }
+  },
+  "imgModeComposed": {
+    "message": "합성됨"
+  },
+  "imgModeOllama": {
+    "message": "Ollama"
+  },
+  "imgCompareOrigTip": {
+    "message": "원본 이미지 보기 (Space 길게 누름)"
+  },
+  "imgCompareTransTip": {
+    "message": "번역 이미지로 돌아가기"
+  },
+  "imgCopyTip": {
+    "message": "이미지 번역문 복사"
+  },
+  "imgCopiedTip": {
+    "message": "복사됨"
+  },
+  "imgDownloadTip": {
+    "message": "번역 이미지 다운로드"
+  },
+  "imgZoomOutTip": {
+    "message": "축소"
+  },
+  "imgZoomResetTip": {
+    "message": "확대·위치 초기화"
+  },
+  "imgZoomInTip": {
+    "message": "확대"
+  },
+  "imgFullscreenTip": {
+    "message": "전체 화면"
+  },
+  "imgExitFullscreenTip": {
+    "message": "전체 화면 종료"
+  },
+  "imgCloseTip": {
+    "message": "닫기"
+  },
+  "imgVisionTitle": {
+    "message": "Vision AI 이미지 번역"
+  },
+  "imgFailedTitle": {
+    "message": "이미지 번역 실패"
+  },
+  "imgFailedMsg": {
+    "message": "이미지 번역에 실패했습니다"
+  },
+  "errContextInvalid": {
+    "message": "확장 프로그램이 업데이트되었습니다. 페이지를 새로고침(F5)하세요"
+  }
+}
