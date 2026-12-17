@@ -1,9 +1,9 @@
 {
   "extName": {
-    "message": "LinkedIn バイリンガル翻訳 (LinkedIn Translator)"
+    "message": "LinkedIn 翻訳 — 投稿・メッセージ・画像をその場で双方向翻訳"
   },
   "extDesc": {
-    "message": "LinkedIn の投稿・コメント・求人・DM・画像をその場で対訳翻訳。入力欄のライブ翻訳とローカル Ollama Qwen に対応。"
+    "message": "LinkedIn の投稿・メッセージ・画像内テキストを自動翻訳。母国語で入力しながら英語や日本語へリアルタイム翻訳して送信できます。"
   },
   "popupTitle": {
     "message": "LinkedIn 翻訳"

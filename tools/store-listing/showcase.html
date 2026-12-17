@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>LinkedIn Translator Store Showcase</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1280px;
+      height: 800px;
+      overflow: hidden;
+      font-family: "Segoe UI", "Microsoft YaHei", "Yu Gothic UI", "Malgun Gothic", -apple-system, sans-serif;
+      color: #0f172a;
+      background: linear-gradient(135deg, #f0f7ff 0%, #e0edff 52%, #f8fafc 100%);
+    }
+    body.promo {
+      width: 440px;
+      height: 280px;
+      background: linear-gradient(135deg, #0a66c2 0%, #004182 100%);
+      color: #ffffff;
+    }
+    .canvas {
+      position: relative;
+      width: 1280px;
+      height: 800px;
+      padding: 54px 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .copy-col {
+      width: 450px;
+      flex-shrink: 0;
+    }
+    .brand-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(10, 102, 194, 0.1);
+      color: #0a66c2;
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 22px;
+    }
+    .brand-pill img {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
+      margin-right: 9px;
+    }
+    h1 {
+      margin: 0 0 18px 0;
+      font-size: 46px;
+      line-height: 1.14;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #0f172a;
+    }
+    .accent {
+      color: #0a66c2;
+    }
+    .lead {
+      margin: 0 0 28px 0;
+      font-size: 20px;
+      line-height: 1.5;
+      color: #334155;
+    }
+    .points {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+    .points li {
+      display: flex;
+      align-items: flex-start;
+      margin-bottom: 14px;
+      font-size: 17px;
+      line-height: 1.45;
+      color: #1e293b;
+      font-weight: 600;
+    }
+    .dot {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #0a66c2;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 800;
+      margin-right: 12px;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .media-col {
+      width: 650px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .frame {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 16px;
+      padding: 14px;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.14);
+      max-width: 100%;
+    }
+    .frame img {
+      display: block;
+      max-width: 100%;
+      max-height: 650px;
+      width: auto;
+      height: auto;
+      border-radius: 10px;
+    }
+    .frame-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+    }
+    .frame-card {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 14px;
+      padding: 10px;
+      box-shadow: 0 20px 48px rgba(15, 23, 42, 0.13);
+    }
+    .frame-card + .frame-card {
+      margin-left: 18px;
+    }
+    .frame-card img {
+      display: block;
+      border-radius: 8px;
+    }
+    .frame-caption {
+      margin-top: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #475569;
+      text-align: center;
+    }
+    .popup-shell {
+      width: 344px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 22px 54px rgba(15, 23, 42, 0.15);
+    }
+    .popup-shell iframe {
+      display: block;
+      width: 344px;
+      height: 330px;
+      border: 0;
+    }
+    .composer-card {
+      width: 620px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 16px;
+      padding: 20px 22px;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.14);
+    }
+    .composer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #334155;
+    }
+    .composer-badge {
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #eff6ff;
+      color: #0a66c2;
+      font-size: 12px;
+    }
+    .composer-input {
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: #0f172a;
+      background: #f8fafc;
+      margin-bottom: 10px;
+    }
+    .composer-preview {
+      border: 1px solid rgba(10, 102, 194, 0.3);
+      border-left: 3px solid #0a66c2;
+      border-radius: 8px;
+      padding: 12px 14px;
+      background: rgba(10, 102, 194, 0.05);
+      font-size: 14px;
+      line-height: 1.5;
+      color: #0f172a;
+    }
+    .composer-meta {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #0a66c2;
+      font-weight: 600;
+    }
+    .promo-wrap {
+      width: 440px;
+      height: 280px;
+      padding: 28px 30px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .promo-top {
+      display: flex;
+      align-items: center;
+    }
+    .promo-top img {
+      width: 52px;
+      height: 52px;
+      border-radius: 12px;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      margin-right: 14px;
+      background: #ffffff;
+    }
+    .promo-title {
+      font-size: 24px;
+      font-weight: 800;
+      line-height: 1.15;
+    }
+    .promo-sub {
+      font-size: 14px;
+      color: rgba(255, 255, 255, 0.88);
+      margin-top: 4px;
+    }
+    .promo-tags {
+      display: flex;
+      flex-wrap: wrap;
+    }
+    .promo-tag {
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      font-size: 12px;
+      font-weight: 600;
+      margin-right: 8px;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const shot = params.get('shot') || '1';
+    const root = document.getElementById('root');
+
+    if (shot === 'promo') {
+      document.body.classList.add('promo');
+      root.innerHTML = `
+        <div class="promo-wrap">
+          <div class="promo-top">
+            <img src="../../assets/icon-128.png" alt="LinkedIn Translator" />
+            <div>
+              <div class="promo-title">LinkedIn Translator</div>
+              <div class="promo-sub">Read & write globally inside LinkedIn</div>
+            </div>
+          </div>
+          <div class="promo-tags">
+            <span class="promo-tag">Auto Feed Translation</span>
+            <span class="promo-tag">Type & Send Replies</span>
+            <span class="promo-tag">Local OCR Images</span>
+            <span class="promo-tag">Chrome AI · Ollama</span>
+          </div>
+        </div>`;
+      window.__READY = true;
+    } else if (shot === '1') {
+      root.innerHTML = `
+        <div class="canvas">
+          <div class="copy-col">
+            <div class="brand-pill"><img src="../../assets/icon-128.png" alt="" />LinkedIn Translator</div>
+            <h1>Read LinkedIn Posts <span class="accent">In Your Language</span></h1>
+            <p class="lead">Auto-translate foreign LinkedIn posts, repost cards, comments, and job details in place—with paragraphs and lists preserved.</p>
+            <ul class="points">
+              <li><span class="dot">1</span><span>Automatic non-native language detection, zero tab switching</span></li>
+              <li><span class="dot">2</span><span>Original formatting & line breaks kept clean and readable</span></li>
+              <li><span class="dot">3</span><span>Compact icon controls with localized tooltips</span></li>
+            </ul>
+          </div>
+          <div class="media-col">
+            <div class="frame-row">
+              <div class="frame-card">
+                <img src="./crops/feed-multiline.png" style="width: 310px;" alt="Multi-paragraph bilingual feed translation" />
+                <div class="frame-caption">Auto Bilingual Feed · Paragraph Breaks Preserved</div>
+              </div>
+              <div class="frame-card">
+                <img src="./crops/feed-repost.png" style="width: 300px;" alt="Repost card full-width layout" />
+                <div class="frame-caption">Repost Cards · Clean Icon Collapse Control</div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      window.__READY = true;
+    } else if (shot === '2') {
+      root.innerHTML = `
+        <div class="canvas">
+          <div class="copy-col">
+            <div class="brand-pill"><img src="../../assets/icon-128.png" alt="" />Local OCR Image Translation</div>
+            <h1>Translate Text Inside <span class="accent">LinkedIn Images</span></h1>
+            <p class="lead">Understand charts, slides, and event posters directly on LinkedIn using local PP-OCRv4 recognition.</p>
+            <ul class="points">
+              <li><span class="dot">1</span><span>Hover any feed photo and click the translate-image icon</span></li>
+              <li><span class="dot">2</span><span>Smart background healing & matched typography</span></li>
+              <li><span class="dot">3</span><span>Zoom, pan, fullscreen & toggle original vs. translated</span></li>
+            </ul>
+          </div>
+          <div class="media-col">
+            <div class="frame">
+              <img src="./crops/image-modal.png" style="max-height: 645px;" alt="Side-by-side image translation viewer" />
+            </div>
+          </div>
+        </div>`;
+      window.__READY = true;
+    } else if (shot === '3') {
+      root.innerHTML = `
+        <div class="canvas">
+          <div class="copy-col">
+            <div class="brand-pill"><img src="../../assets/icon-128.png" alt="" />Live Reply & Local AI</div>
+            <h1>Type Locally, <span class="accent">Send Fluently</span></h1>
+            <p class="lead">Draft posts or messages in your own language with live preview, and choose Chrome Local AI, Ollama Qwen, or Google.</p>
+            <div style="margin-top: 18px;" class="popup-shell">
+              <iframe src="./popup_harness.html?lang=en" title="Extension Popup UI"></iframe>
+            </div>
+          </div>
+          <div class="media-col">
+            <div class="composer-card">
+              <div class="composer-head">
+                <span>LinkedIn Message & Post Composer</span>
+                <span class="composer-badge">Alt+T · Live Bilingual Preview</span>
+              </div>
+              <div class="composer-input">您好，我们对贵司的海外 SaaS 解决方案非常感兴趣，想预约本周演示时间。</div>
+              <div class="composer-preview">
+                Hi! We are very interested in your global SaaS solution and would love to schedule a quick demo this week.
+                <div class="composer-meta">Click ✓ to replace draft before sending · EN / JA / KO / ZH</div>
+              </div>
+              <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid #e2e8f0; display: flex; justify-content: space-between; font-size: 13px; color: #475569;">
+                <span><strong>Local Engines:</strong> Chrome AI & Ollama Qwen</span>
+                <span><strong>UI Locales:</strong> EN · 中文 · 日本語 · 한국어</span>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    }
+  </script>
+</body>
+</html>

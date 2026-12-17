@@ -1,9 +1,9 @@
 {
   "extName": {
-    "message": "LinkedIn Bilingual Translator"
+    "message": "LinkedIn Translator — Posts, Messages & Image Translation"
   },
   "extDesc": {
-    "message": "In-place bilingual translation for LinkedIn posts, comments, jobs, DMs, and image overlays with live composer & local Ollama AI."
+    "message": "Auto-translate LinkedIn posts, messages & feed images in place. Type in your language and send fluent English, Japanese or Korean."
   },
   "popupTitle": {
     "message": "LinkedIn Translator"

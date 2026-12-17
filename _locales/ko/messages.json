@@ -1,9 +1,9 @@
 {
   "extName": {
-    "message": "LinkedIn 이중언어 번역기 (LinkedIn Translator)"
+    "message": "링크드인 번역기 — LinkedIn 게시물·메시지·이미지 자동 번역"
   },
   "extDesc": {
-    "message": "LinkedIn 게시물, 댓글, 채용, 메시지 및 이미지를 제자리에서 이중언어 번역하며 실시간 입력 번역과 로컬 Ollama Qwen을 지원합니다."
+    "message": "링크드인 게시물, 메시지, 피드 이미지 텍스트를 페이지 안에서 자동 번역합니다. 모국어로 입력하며 실시간 번역 전송을 지원합니다."
   },
   "popupTitle": {
     "message": "LinkedIn 번역기"
