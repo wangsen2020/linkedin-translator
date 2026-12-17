@@ -693,9 +693,12 @@ async function clarifyTiltedRegionsWithDeskew(paddle, img, regions) {
 
       const rawMean = typeof cand?.mean === 'number' ? cand.mean : 0;
       const candConf = rawMean <= 1 ? rawMean * 100 : rawMean;
+      const origWords = region.text.split(/\s+/).filter(Boolean).length;
+      const candWords = candText.split(/\s+/).filter(Boolean).length;
       if (
-        candConf > region.confidence + 1 ||
-        (Math.abs(ob.angle || 0) >= 0.014 && candConf >= 75 && candText.length >= region.text.length)
+        candWords >= origWords &&
+        (candConf > region.confidence + 1 ||
+          (Math.abs(ob.angle || 0) >= 0.014 && candConf >= 78 && candText.length >= region.text.length))
       ) {
         region.text = candText;
         region.confidence = Math.max(region.confidence, candConf);
@@ -734,7 +737,7 @@ function buildInpaintedBackground(srcCanvas, regions) {
     region.safeX0 = safeX0;
     region.safeX1 = safeX1;
 
-    const pad = Math.min(5, Math.max(2, Math.round((region.medianWordHeight || 14) * 0.14)));
+    const pad = Math.min(6, Math.max(3, Math.round((region.medianWordHeight || 14) * 0.22)));
     const eraseOps = region.eraseRects.map((rect) => {
       const rectBg = sampleDominantBorderColor(ctx, rect, w, h);
       return { rect, pad, rectBg };

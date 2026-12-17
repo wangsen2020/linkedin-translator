@@ -163,8 +163,8 @@ function applyDilatedStrokeFill(
  * @returns {Uint8ClampedArray}
  */
 export function inpaintPatch(patchData, patchW, patchH, innerRect, bgModeRgb, opts = {}) {
-  const strokeThreshold = opts.strokeThreshold ?? 24;
-  const outlierThreshold = opts.outlierThreshold ?? 58;
+  const strokeThreshold = opts.strokeThreshold ?? 18;
+  const outlierThreshold = opts.outlierThreshold ?? 32;
   const dilateRadius = opts.dilateRadius ?? 2;
   const modeRgb = Array.isArray(bgModeRgb) && bgModeRgb.length >= 3 ? bgModeRgb : [255, 255, 255];
 
@@ -257,8 +257,8 @@ export function inpaintOrientedPatch(
   bgModeRgb,
   opts = {}
 ) {
-  const strokeThreshold = opts.strokeThreshold ?? 24;
-  const outlierThreshold = opts.outlierThreshold ?? 58;
+  const strokeThreshold = opts.strokeThreshold ?? 18;
+  const outlierThreshold = opts.outlierThreshold ?? 32;
   const dilateRadius = opts.dilateRadius ?? 2;
   const modeRgb = Array.isArray(bgModeRgb) && bgModeRgb.length >= 3 ? bgModeRgb : [255, 255, 255];
 
