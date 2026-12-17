@@ -1,4 +1,4 @@
-# LinkedIn Translator (领英翻译器)
+# LinkTrans – Bilingual & Image Translator for LinkedIn
 
 Translate LinkedIn posts, comments, job descriptions, messages, and feed images directly inside LinkedIn — plus type in your native language and send fluent replies in English, Japanese, Korean, or Chinese.
 
@@ -18,6 +18,8 @@ Translate LinkedIn posts, comments, job descriptions, messages, and feed images 
 - No developer backend, telemetry, or account tracking.
 - Preferences and translation cache stay locally in Chrome Storage (`chrome.storage.sync` / `chrome.storage.local`).
 - Local image OCR and Chrome on-device / Ollama translations stay on your machine; remote requests only go to the translation engine you choose. See [PRIVACY.md](./PRIVACY.md) and [https://goodexts.com/privacy](https://goodexts.com/privacy).
+
+> LinkTrans is an independent browser extension and is not affiliated with LinkedIn Corporation.
 
 ## Local Development & Packaging
 

@@ -1,12 +1,12 @@
 {
   "extName": {
-    "message": "링크드인 번역기 — LinkedIn 게시물·메시지·이미지 자동 번역"
+    "message": "LinkTrans – 게시물·메시지·이미지 자동 번역기 for LinkedIn"
   },
   "extDesc": {
     "message": "링크드인 게시물, 메시지, 피드 이미지 텍스트를 페이지 안에서 자동 번역합니다. 모국어로 입력하며 실시간 번역 전송을 지원합니다."
   },
   "popupTitle": {
-    "message": "LinkedIn 번역기"
+    "message": "LinkTrans"
   },
   "popupEnabled": {
     "message": "사용"
